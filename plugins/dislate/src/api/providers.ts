@@ -1,6 +1,7 @@
+import { callNative } from "./Native"
 import { translateMyMemory } from "./MyMemory"
 import type { Settings } from "../config"
-export const providers = ["DeepL (public DeepLX)", "Google Translate", "Microsoft Translator (Azure)", "LibreTranslate", "OpenAI-compatible", "MyMemory (free, no API key)"]
+export const providers = ["DeepL (public DeepLX)", "Google Translate", "Microsoft Translator (Azure)", "LibreTranslate", "OpenAI-compatible", "MyMemory (free, no API key)", "Apple Translate (native, iOS 26+)"]
 export async function fetchJson(url: string, options: RequestInit = {}) {
     let timer: ReturnType<typeof setTimeout>
     const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined
@@ -50,6 +51,11 @@ export async function translateWithProvider(text: string, target: string, config
         }
         case 5:
             result = await translateMyMemory(text, target, config.mymemory_source?.trim() || "en", fetchJson)
+            break
+        case 6:
+            result = (await callNative<{ text: string }>("translation.translate", {
+                text, target, source: config.apple_source?.trim() || "auto"
+            })).text
             break
         default: throw Error("Unknown translation provider")
     }

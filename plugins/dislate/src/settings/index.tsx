@@ -9,6 +9,8 @@ import { settings } from "../config"
 import TargetLang from "./TargetLang"
 import TranslatorPage from "./TranslatorPage"
 import { providers } from "../api/providers"
+import { visibleMessages } from "../api/Native"
+import { showToast } from "@vendetta/ui/toasts"
 
 const { ScrollView, Text } = ReactNative
 const { FormRow, FormSwitchRow } = Forms
@@ -31,13 +33,25 @@ export default () => {
 
     return (
         <ScrollView>
-            <Text style={styles.subheaderText}>Dislate Enhanced · 1.2.1</Text>
+            <Text style={styles.subheaderText}>Dislate Enhanced · 1.3.0</Text>
             <FormSwitchRow
-                label="Auto translate new messages"
-                subLabel="Sends new messages in the current channel to your selected service. Skips your own messages. May incur API charges. Does not translate history."
+                label="自动翻译"
+                subLabel="默认只翻译当前屏幕可见的聊天消息，滚动停止后处理新出现的消息。需要新版 Distra dylib；消息会发送给选定服务（Apple 为本机翻译）。"
                 value={settings.auto_enabled}
                 onValueChange={(value) => { settings.auto_enabled = value }}
             />
+            <FormSwitchRow label="仅翻译屏幕可见消息" value={settings.auto_mode === "visible"}
+                subLabel="开启：按当前停留位置翻译，滚动后只处理新可见消息。关闭：沿用仅翻译当前频道新收到消息的模式。"
+                onValueChange={(value) => { settings.auto_mode = value ? "visible" : "new" }} />
+            <FormRow label="检查可见范围接口" subLabel="若宿主不支持，将明确提示，不会退回扫描整个频道。"
+                onPress={async () => {
+                    try {
+                        const result = await visibleMessages()
+                        showToast(result.supported ? `可见范围接口可用，当前 ${result.ids.length} 条消息` : "当前 Discord 原生消息接口不兼容")
+                    } catch (error) {
+                        showToast(error instanceof Error ? error.message : "可见范围接口不可用")
+                    }
+                }} />
             <FormSwitchRow
                 label={"Immersive Translation"}
                 subLabel={"Display both original and translation"}

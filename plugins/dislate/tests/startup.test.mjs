@@ -53,10 +53,11 @@ test("built plugin starts, exposes and renders settings, and cleans up", async (
     assert.equal(patches, 1)
     assert.equal(commands, 1)
     assert.ok(listeners.has('MESSAGE_CREATE'))
+    assert.ok(listeners.has('CHANNEL_SELECT'))
     assert.equal(typeof plugin.settings, 'function')
     const settingsTree = plugin.settings()
     assert.match(JSON.stringify(settingsTree), /Dislate Enhanced/)
-    assert.match(JSON.stringify(settingsTree), /Auto translate new messages/)
+    assert.match(JSON.stringify(settingsTree), /自动翻译/)
     function findLabel(node, label) {
         if (!node || typeof node !== 'object') return
         if (node.props?.label === label) return node
@@ -79,6 +80,10 @@ test("built plugin starts, exposes and renders settings, and cleans up", async (
     assert.equal(openedURLs.length, 1)
     assert.equal(new URL(openedURLs[0]).searchParams.get('q'), 'Hello')
     assert.ok(findLabel(plugin.settings(), 'Google 自动翻译已暂停'))
+    vendetta.plugin.storage.translator = 6
+    const applePage = navigation.at(-1).render()
+    assert.ok(findLabel(applePage, '准备 Apple 翻译语言包'))
+    assert.ok(findLabel(applePage, '检查 Apple 原生支持'))
     plugin.onUnload()
     assert.equal(patches, 0)
     assert.equal(commands, 0)

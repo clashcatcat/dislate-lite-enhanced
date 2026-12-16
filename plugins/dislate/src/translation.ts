@@ -13,7 +13,7 @@ function update(message: any, content: string) {
     FluxDispatcher.dispatch({ type: "MESSAGE_UPDATE", message: { id: message.id, channel_id: message.channel_id,
         guild_id: ChannelStore.getChannel(message.channel_id)?.guild_id, content }, log_edit: false, otherPluginBypass: true })
 }
-export async function translateMessage(message: any, allowed = () => true) {
+export async function translateMessage(message: any, allowed: () => boolean | Promise<boolean> = () => true) {
     const key = keyOf(message)
     if (pending.has(key)) return
     const current = MessageStore.getMessage(message.channel_id, message.id)
@@ -23,8 +23,9 @@ export async function translateMessage(message: any, allowed = () => true) {
     const target = settings.target_lang
     pending.add(key)
     try {
+        if (!await allowed() || version !== generation) return
         const text = await translateText(original, target)
-        if (version !== generation || !allowed() || MessageStore.getMessage(message.channel_id, message.id)?.content !== original) return
+        if (!await allowed() || version !== generation || MessageStore.getMessage(message.channel_id, message.id)?.content !== original) return
         const rendered = settings.immersive_enabled ? `${original}\n${text} \`[${target.toLowerCase()}]\`` : `${text} \`[${target.toLowerCase()}]\``
         cache.set(key, { original, rendered })
         if (cache.size > 500) {

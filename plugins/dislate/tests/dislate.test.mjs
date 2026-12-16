@@ -7,8 +7,9 @@ import path from "node:path"
 async function runtime({ requestTimeout = 20000 } = {}) {
     const messages = new Map()
     const listeners = new Map()
-    const settings = { translator: 2, azure_key: "test-key", target_lang: "zh-CN", auto_enabled: false }
+    const settings = { translator: 2, azure_key: "test-key", target_lang: "zh-CN", auto_enabled: false, auto_mode: "new" }
     const calls = [], updates = [], toasts = []
+    let nativeImpl = async () => { throw Error("native bridge unavailable") }
     let selected = "channel"
     let clockOffset = 0
     class Clock extends Date { static now() { return Date.now() + clockOffset } }
@@ -36,7 +37,7 @@ async function runtime({ requestTimeout = 20000 } = {}) {
             export const showToast = text => globalThis.mocks.toasts.push(text);
         ` }))
     } }] })
-    const context = { Date: Clock, module: { exports: {} }, mocks: { settings, stores, dispatcher, toasts },
+    const context = { distra: { native: { call: (...args) => nativeImpl(...args) } }, Date: Clock, module: { exports: {} }, mocks: { settings, stores, dispatcher, toasts },
         fetch: async (url, options) => { calls.push({ at: Date.now(), url, options, body: options?.body && JSON.parse(options.body) }); return fetchImpl(url, options) },
         setTimeout: (fn, ms, ...args) => setTimeout(fn, ms === 20000 ? requestTimeout : ms, ...args), clearTimeout, AbortController, URLSearchParams }
     vm.runInNewContext(bundle.outputFiles[0].text, context)
@@ -46,7 +47,7 @@ async function runtime({ requestTimeout = 20000 } = {}) {
         return message
     }
     return { api: context.module.exports, calls, updates, settings, messages, toasts, listeners, add,
-        fetch: fn => { fetchImpl = fn }, select: channel => { selected = channel }, advance: ms => { clockOffset += ms } }
+        fetch: fn => { fetchImpl = fn }, select: channel => { selected = channel }, advance: ms => { clockOffset += ms }, native: fn => { nativeImpl = fn } }
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -100,6 +101,7 @@ test("translation providers and message lifecycle", async t => {
         r.fetch(() => new Promise(resolve => { finish = resolve }))
         const message = r.add("edited")
         const pending = r.api.translateMessage(message)
+        await wait(0)
         const before = r.calls.length
         await r.api.translateMessage(message)
         assert.equal(r.calls.length, before)
@@ -113,6 +115,7 @@ test("translation providers and message lifecycle", async t => {
         let finish
         r.fetch(() => new Promise(resolve => { finish = resolve }))
         const pending = r.api.translateMessage(r.add("unload"))
+        await wait(0)
         r.api.clearTranslations()
         finish({ ok: true, json: async () => [{ translations: [{ text: "stale" }] }] })
         await pending
@@ -138,7 +141,7 @@ test("automatic translation filters, queue, cooldown and teardown", async () => 
     assert.equal(r.messages.get("channel:valid").content, "Hello\n你好 `[zh-cn]`")
     r.fetch(async () => ({ ok: false, status: 429 }))
     emit(r.add("failure", { content: "Distinct failure text" }))
-    await wait(180)
+    await wait(1400)
     assert.equal(r.toasts.length, 1)
     const before = r.calls.length
     emit(r.add("cooldown"))
@@ -265,4 +268,82 @@ test("blocked Google auto translation stays paused until a real plugin test succ
     assert.match(r.messages.get("channel:resumed").content, /你好/)
     stop()
     r.api.clearTranslations()
+})
+
+test("visible mode translates only viewport messages and follows scrolling, not channel history", async () => {
+    const r = await runtime()
+    Object.assign(r.settings, { auto_enabled: true, auto_mode: "visible", translator: 6 })
+    r.add("visible-a")
+    r.add("history-b", { content: "Old history" })
+    r.add("incoming-c", { content: "New but off-screen" })
+    let ids = ["visible-a"], scrolling = false
+    const translated = []
+    r.native(async (method, options) => {
+        if (method === "chat.visibleMessages") return { supported: true, ids, scrolling }
+        if (method === "translation.translate") { translated.push(options.text); return { text: "译文" } }
+        throw Error("Unexpected native method")
+    })
+    const stop = r.api.auto()
+    r.listeners.get("MESSAGE_CREATE")({ message: r.messages.get("channel:incoming-c") })
+    await wait(250)
+    assert.deepEqual(translated, ["Hello"])
+    assert.equal(r.messages.get("channel:history-b").content, "Old history")
+    assert.equal(r.messages.get("channel:incoming-c").content, "New but off-screen")
+    scrolling = true; ids = ["history-b"]
+    await wait(550)
+    assert.equal(translated.length, 1, "Do not translate fast-scrolling cells")
+    scrolling = false
+    await wait(600)
+    assert.deepEqual(translated, ["Hello", "Old history"])
+    assert.match(r.messages.get("channel:history-b").content, /译文/)
+    stop(); r.api.clearTranslations()
+})
+
+test("visible mode rechecks viewport before applying a slow translation", async () => {
+    const r = await runtime()
+    Object.assign(r.settings, { auto_enabled: true, auto_mode: "visible", translator: 6 })
+    r.add("slow")
+    let ids = ["slow"], finish
+    r.native(async method => {
+        if (method === "chat.visibleMessages") return { supported: true, ids, scrolling: false }
+        if (method === "translation.translate") return new Promise(resolve => { finish = resolve })
+        throw Error("Unexpected method")
+    })
+    const stop = r.api.auto()
+    await wait(200)
+    assert.equal(typeof finish, "function")
+    ids = [] // Scroll away before the polling timer runs again.
+    finish({ text: "Should not apply" })
+    await wait(50)
+    assert.equal(r.messages.get("channel:slow").content, "Hello")
+    stop(); r.api.clearTranslations()
+})
+
+test("Apple provider delegates to native translation and visible mode never scans history on an old host", async () => {
+    const r = await runtime()
+    r.native(async (method, options) => {
+        assert.equal(method, "translation.translate")
+        assert.equal(options.source, "auto")
+        assert.equal(options.target, "zh-CN")
+        return { text: "苹果译文" }
+    })
+    assert.equal(await r.api.translateWithProvider("Hello", "zh-CN", { translator: 6 }), "苹果译文")
+    Object.assign(r.settings, { auto_enabled: true, auto_mode: "visible" })
+    r.native(async () => { throw Error("Unknown method chat.visibleMessages") })
+    r.add("offscreen")
+    const stop = r.api.auto()
+    await wait(150)
+    assert.equal(r.calls.length, 0)
+    assert.equal(r.toasts.length, 1)
+    stop()
+})
+
+test("unload during the visibility precheck cannot start a translation request", async () => {
+    const r = await runtime()
+    let permit
+    const pending = r.api.translateMessage(r.add("precheck"), () => new Promise(resolve => { permit = resolve }))
+    r.api.clearTranslations()
+    permit(true)
+    await pending
+    assert.equal(r.calls.length, 0)
 })

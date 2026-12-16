@@ -4,6 +4,7 @@ import { useProxy } from "@vendetta/storage"
 import { settings } from "../config"
 import { providers } from "../api/providers"
 import Google, { GOOGLE_CHECK_URL } from "../api/GTranslate"
+import { callNative } from "../api/Native"
 import { showToast } from "@vendetta/ui/toasts"
 const { FormRow, FormInput } = Forms
 export default () => {
@@ -50,6 +51,24 @@ export default () => {
         </>}
         {settings.translator === 2 && <FormRow label="Azure has a free F0 tier"
             subLabel="The official free tier still requires an Azure account and API key. Select F0 when creating your Translator resource." />}
+        {settings.translator === 6 && <>
+            {input("apple_source", "Apple 源语言（auto 自动识别）", false, "auto")}
+            {input("apple_prepare_source", "准备语言包的源语言", false, "en")}
+            <FormRow label="准备 Apple 翻译语言包" subLabel="按系统提示确认下载。默认准备英语到当前目标语言；多语言频道需要分别准备相应语言对。"
+                onPress={async () => {
+                    try {
+                        await callNative("translation.prepare", { source: settings.apple_prepare_source?.trim() || "en", target: settings.target_lang }, 180000)
+                        showToast("Apple 翻译语言包已准备")
+                    } catch (error) { showToast(error instanceof Error ? error.message : "语言包准备失败") }
+                }} />
+            <FormRow label="检查 Apple 原生支持" subLabel="需要带 Apple 翻译桥接的 Distra dylib 和 iOS 26+；翻译消息时不会自动弹出语言包下载窗口。"
+                onPress={async () => {
+                    try {
+                        const info = await callNative<{ supported: boolean }>("translation.info")
+                        showToast(info.supported ? "Apple 原生翻译可用" : "系统版本不支持，需要 iOS 26+")
+                    } catch (error) { showToast(error instanceof Error ? error.message : "原生桥接不可用") }
+                }} />
+        </>}
         {settings.translator === 5 && <>
             {input("mymemory_source", "MyMemory source language (default: en)", false, "en")}
             <FormRow label="Free, no API key required" subLabel="Default: English (en). Change to ja for Japanese, etc. MyMemory requires a fixed source language, not auto detection. Anonymous quota: 5,000 characters/day. Long messages are split into requests of up to 500 UTF-8 bytes." />

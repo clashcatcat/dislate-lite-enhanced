@@ -13,6 +13,9 @@ export interface Settings {
     ai_model?: string
     mymemory_source?: string
     google_paused?: boolean
+    apple_source?: string
+    apple_prepare_source?: string
+    auto_mode?: "visible" | "new"
 }
 export const settings: Settings = storage
 settings.target_lang ??= "en"
@@ -21,3 +24,6 @@ settings.immersive_enabled ??= true
 settings.auto_enabled ??= false
 settings.mymemory_source ??= "en"
 settings.google_paused ??= false
+settings.apple_source ??= "auto"
+settings.apple_prepare_source ??= "en"
+settings.auto_mode ??= "visible"
