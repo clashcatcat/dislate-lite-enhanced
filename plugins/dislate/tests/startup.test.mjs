@@ -1,0 +1,61 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { readFile } from "node:fs/promises"
+import vm from "node:vm"
+
+// Run after build. Evaluate the shipped IIFE exactly as Distra's Vendetta adapter does.
+test("Distra name guard permits Enhanced alongside the disabled built-in Lite", async () => {
+    const manifest = JSON.parse(await readFile('dist/dislate/manifest.json', 'utf8'))
+    const builtins = [{ manifest: { name: 'Dislate Lite' }, enabled: false }]
+    const twin = builtins.find(other => other.manifest.name.trim().toLowerCase() === manifest.name.trim().toLowerCase())
+    assert.equal(twin, undefined)
+    assert.equal(manifest.name, 'Dislate Enhanced')
+})
+
+test("built plugin starts, exposes and renders settings, and cleans up", async () => {
+    const code = await readFile('dist/dislate/index.js', 'utf8')
+    const manifest = JSON.parse(await readFile('dist/dislate/manifest.json', 'utf8'))
+    const listeners = new Map()
+    let patches = 0, commands = 0
+    const Row = () => {}; Row.Icon = () => {}; Row.Arrow = () => {}
+    const React = {
+        createElement(type, props, ...children) { assert.ok(type, 'Rendered component must exist'); return { type, props, children } },
+        useEffect() {}, useState: value => [value, () => {}]
+    }
+    const vendetta = {
+        metro: {
+            findByProps: (...props) => props.includes('openLazy') ? { openLazy() {}, hideActionSheet() {} }
+                : props.includes('ActionSheetRow') ? { ActionSheetRow: Row } : { sendBotMessage() {} },
+            findByStoreName: () => ({ getMessage() {}, getChannel() {}, getCurrentUser() { return { id: 'me' } }, getChannelId() { return 'channel' } }),
+            common: { React, ReactNative: { ScrollView: 'ScrollView', Text: 'Text', Image: 'Image' },
+                stylesheet: { createThemedStyleSheet: styles => styles }, constants: { Fonts: { PRIMARY_BOLD: 'bold' } },
+                NavigationNative: { useNavigation: () => ({ push() {} }) }, url: { openURL() {} },
+                FluxDispatcher: { dispatch() {}, subscribe: (type, fn) => listeners.set(type, fn), unsubscribe: type => listeners.delete(type) }
+            }
+        },
+        patcher: { before() { patches++; return () => patches-- }, after() { patches++; return () => patches-- } },
+        ui: { semanticColors: {}, assets: { getAssetIDByName: () => 1 },
+            components: { Forms: { FormRow: Row, FormInput: Row, FormSwitchRow: Row }, Codeblock: Row },
+            alerts: { showConfirmationAlert() {} }, toasts: { showToast() {} }
+        },
+        utils: { findInReactTree() {} }, plugin: { storage: {}, manifest },
+        commands: { registerCommand() { commands++; return () => commands-- } },
+        storage: { useProxy() {} }, logger: { error() {} }
+    }
+    const context = vm.createContext({ vendetta, setTimeout, clearTimeout, URLSearchParams, AbortController })
+    const factory = vm.runInContext(`vendetta=>{return ${code}}`, context)
+    const result = factory(vendetta)
+    const plugin = result.default ?? result
+    plugin.onLoad()
+    assert.equal(patches, 1)
+    assert.equal(commands, 1)
+    assert.ok(listeners.has('MESSAGE_CREATE'))
+    assert.equal(typeof plugin.settings, 'function')
+    const settingsTree = plugin.settings()
+    assert.match(JSON.stringify(settingsTree), /Dislate Enhanced/)
+    assert.match(JSON.stringify(settingsTree), /Auto translate new messages/)
+    plugin.onUnload()
+    assert.equal(patches, 0)
+    assert.equal(commands, 0)
+    assert.equal(listeners.size, 0)
+})

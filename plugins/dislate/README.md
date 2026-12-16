@@ -1,4 +1,12 @@
-# Dislate Lite 修改版
+# Dislate Enhanced
+
+已发布安装 URL：**https://clashcatcat.github.io/dislate-lite-enhanced/dislate/**
+
+源码仓库：https://github.com/clashcatcat/dislate-lite-enhanced
+
+在 Distra 中先停用旧版，再通过上述 URL 安装。
+
+修复：外部插件已改名为 Dislate Enhanced，避免被 Distra 按内置插件同名规则拦截。已安装旧修改版的用户，请 Check for update，然后关闭并重新开启 Enabled；仍未刷新时重新启动 Distra。
 
 在原版长按翻译与 `/translate` 的基础上，增加三种翻译后端，以及当前频道新消息自动翻译。保留 Google 和公共 DeepLX；默认沿用原翻译服务，自动翻译默认关闭。
 
@@ -43,7 +51,7 @@ LibreTranslate 地址会追加 `/translate`，支持填写完整翻译地址。�
 1. 将本仓库修改版发布到你自己的 GitHub Pages / HTTPS 静态服务，使用 `dist/dislate/` 中的 `manifest.json` 和 `index.js`。在 Distra 的 Vendetta 插件入口安装该目录 URL，并停用旧版 Dislate，避免重复菜单和请求。不要继续使用 Rico040 的原版安装 URL 来安装这份本地修改。
 2. 如果你自己编译 Distra，将本仓库 `plugins/dislate/` 合并到 Distra 的 `builtin-plugins/sources/Rico040__bunny-plugins/plugins/dislate/`，按 Distra 的构建流程生成内置插件后重新构建宿主。这种方式需要更新打包资源，但不需要修改宿主逻辑。
 
-当前仅完成本地构建与模拟测试，尚未发布到远程，也未在真实 iPhone / Distra 上验证 UI 和消息事件兼容性。还需使用你自己的 API 凭证进行服务联调。
+已发布到 GitHub Pages，并验证安装文件可以下载、脚本哈希与 manifest 一致。9 项模拟测试及云端构建通过。尚未在真实 iPhone / Distra 上验证 UI 和消息事件兼容性，还需使用你自己的 API 凭证进行服务联调。
 
 ## 本地验证
 
