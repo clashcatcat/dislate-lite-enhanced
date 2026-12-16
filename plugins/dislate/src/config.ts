@@ -1,0 +1,19 @@
+import { storage } from "@vendetta/plugin"
+export interface Settings {
+    target_lang?: string
+    translator?: number
+    immersive_enabled?: boolean
+    auto_enabled?: boolean
+    azure_key?: string
+    azure_region?: string
+    libre_url?: string
+    libre_key?: string
+    ai_url?: string
+    ai_key?: string
+    ai_model?: string
+}
+export const settings: Settings = storage
+settings.target_lang ??= "en"
+settings.translator ??= 1
+settings.immersive_enabled ??= true
+settings.auto_enabled ??= false

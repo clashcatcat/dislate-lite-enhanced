@@ -1,0 +1,54 @@
+import { findByStoreName } from "@vendetta/metro"
+import { FluxDispatcher } from "@vendetta/metro/common"
+import { settings } from "./config"
+import { translateText } from "./api"
+const MessageStore = findByStoreName("MessageStore")
+const ChannelStore = findByStoreName("ChannelStore")
+const cache = new Map<string, { original: string, rendered: string }>()
+const pending = new Set<string>()
+let generation = 0
+const keyOf = (message: any) => `${message.channel_id}:${message.id}`
+export const isTranslated = (message: any) => cache.get(keyOf(message))?.rendered === message.content
+function update(message: any, content: string) {
+    FluxDispatcher.dispatch({ type: "MESSAGE_UPDATE", message: { id: message.id, channel_id: message.channel_id,
+        guild_id: ChannelStore.getChannel(message.channel_id)?.guild_id, content }, log_edit: false, otherPluginBypass: true })
+}
+export async function translateMessage(message: any, allowed = () => true) {
+    const key = keyOf(message)
+    if (pending.has(key)) return
+    const current = MessageStore.getMessage(message.channel_id, message.id)
+    if (!current?.content || isTranslated(current)) return
+    const original = current.content
+    const version = generation
+    const target = settings.target_lang
+    pending.add(key)
+    try {
+        const text = await translateText(original, target)
+        if (version !== generation || !allowed() || MessageStore.getMessage(message.channel_id, message.id)?.content !== original) return
+        const rendered = settings.immersive_enabled ? `${original}\n${text} \`[${target.toLowerCase()}]\`` : `${text} \`[${target.toLowerCase()}]\``
+        cache.set(key, { original, rendered })
+        if (cache.size > 500) {
+            const oldest = cache.keys().next().value
+            const entry = cache.get(oldest)
+            const [channel_id, id] = oldest.split(":")
+            if (MessageStore.getMessage(channel_id, id)?.content === entry.rendered) update({ channel_id, id }, entry.original)
+            cache.delete(oldest)
+        }
+        update(current, rendered)
+    } finally { pending.delete(key) }
+}
+export function revertMessage(message: any) {
+    const key = keyOf(message)
+    const entry = cache.get(key)
+    if (entry && MessageStore.getMessage(message.channel_id, message.id)?.content === entry.rendered) update(message, entry.original)
+    cache.delete(key)
+}
+export function clearTranslations() {
+    generation++
+    for (const [key, entry] of cache) {
+        const [channel_id, id] = key.split(":")
+        if (MessageStore.getMessage(channel_id, id)?.content === entry.rendered) update({ channel_id, id }, entry.original)
+    }
+    cache.clear()
+    pending.clear()
+}
