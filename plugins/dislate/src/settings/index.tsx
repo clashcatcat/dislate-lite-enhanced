@@ -31,7 +31,7 @@ export default () => {
 
     return (
         <ScrollView>
-            <Text style={styles.subheaderText}>Dislate Enhanced · 1.1.1</Text>
+            <Text style={styles.subheaderText}>Dislate Enhanced · 1.2.0</Text>
             <FormSwitchRow
                 label="Auto translate new messages"
                 subLabel="Sends new messages in the current channel to your selected service. Skips your own messages. May incur API charges. Does not translate history."

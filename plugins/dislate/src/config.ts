@@ -11,9 +11,11 @@ export interface Settings {
     ai_url?: string
     ai_key?: string
     ai_model?: string
+    mymemory_source?: string
 }
 export const settings: Settings = storage
 settings.target_lang ??= "en"
 settings.translator ??= 1
 settings.immersive_enabled ??= true
 settings.auto_enabled ??= false
+settings.mymemory_source ??= "en"

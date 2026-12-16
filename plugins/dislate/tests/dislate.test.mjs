@@ -4,7 +4,7 @@ import { build } from "esbuild"
 import vm from "node:vm"
 import path from "node:path"
 
-async function runtime() {
+async function runtime({ requestTimeout = 20000 } = {}) {
     const messages = new Map()
     const listeners = new Map()
     const settings = { translator: 2, azure_key: "test-key", target_lang: "zh-CN", auto_enabled: false }
@@ -35,8 +35,8 @@ async function runtime() {
         ` }))
     } }] })
     const context = { module: { exports: {} }, mocks: { settings, stores, dispatcher, toasts },
-        fetch: async (url, options) => { calls.push({ url, options, body: options?.body && JSON.parse(options.body) }); return fetchImpl(url, options) },
-        setTimeout, clearTimeout, AbortController, URLSearchParams }
+        fetch: async (url, options) => { calls.push({ at: Date.now(), url, options, body: options?.body && JSON.parse(options.body) }); return fetchImpl(url, options) },
+        setTimeout: (fn, ms, ...args) => setTimeout(fn, ms === 20000 ? requestTimeout : ms, ...args), clearTimeout, AbortController, URLSearchParams }
     vm.runInNewContext(bundle.outputFiles[0].text, context)
     const add = (id, extra = {}) => {
         const message = { id, channel_id: "channel", content: "Hello", author: { id: "other" }, type: 0, ...extra }
@@ -93,6 +93,7 @@ test("translation providers and message lifecycle", async t => {
         assert.equal(r.calls.length, before)
     })
     await t.test("pending requests deduplicate and cannot overwrite a server edit", async () => {
+        r.api.clearTranslationCache()
         let finish
         r.fetch(() => new Promise(resolve => { finish = resolve }))
         const message = r.add("edited")
@@ -106,6 +107,7 @@ test("translation providers and message lifecycle", async t => {
         assert.equal(r.messages.get("channel:edited").content, "Server edit")
     })
     await t.test("unload restores translations and discards in-flight results", async () => {
+        r.api.clearTranslationCache()
         let finish
         r.fetch(() => new Promise(resolve => { finish = resolve }))
         const pending = r.api.translateMessage(r.add("unload"))
@@ -133,7 +135,7 @@ test("automatic translation filters, queue, cooldown and teardown", async () => 
     assert.equal(r.calls.length, 1)
     assert.equal(r.messages.get("channel:valid").content, "Hello\n你好 `[zh-cn]`")
     r.fetch(async () => ({ ok: false, status: 429 }))
-    emit(r.add("failure"))
+    emit(r.add("failure", { content: "Distinct failure text" }))
     await wait(180)
     assert.equal(r.toasts.length, 1)
     const before = r.calls.length
@@ -144,4 +146,95 @@ test("automatic translation filters, queue, cooldown and teardown", async () => 
     assert.equal(r.listeners.size, 0)
     r.api.clearTranslations()
     assert.equal(r.messages.get("channel:valid").content, "Hello")
+})
+
+test("MyMemory is keyless, preserves formatting, and stops on quota or service errors", async () => {
+    const r = await runtime()
+    Object.assign(r.settings, { translator: 5, mymemory_source: "en" })
+    r.fetch(async url => {
+        const query = new URL(url).searchParams
+        assert.equal(query.has("key"), false)
+        assert.equal(query.has("de"), false)
+        assert.equal(query.get("langpair"), "en|zh-CN")
+        return { ok: true, json: async () => ({ responseStatus: 200, quotaFinished: false,
+            responseData: { translatedText: query.get("q").replace("Hello", "你好") } }) }
+    })
+    assert.equal(await r.api.translateText("Hello <@123> `code` https://example.com"), "你好 <@123> `code` https://example.com")
+    const before = r.calls.length
+    assert.equal(await r.api.translateText("Hello <@123> `code` https://example.com"), "你好 <@123> `code` https://example.com")
+    assert.equal(r.calls.length, before, "Repeated text should use cache")
+    await assert.rejects(r.api.translateWithProvider("Hello", "zh-CN", { translator: 5, mymemory_source: "auto" }), /source language/)
+    r.fetch(async () => ({ ok: true, json: async () => ({ responseStatus: 403, responseData: { translatedText: "ERROR" } }) }))
+    await assert.rejects(r.api.translateWithProvider("Hello", "zh-CN", { translator: 5 }), /language pair/)
+    r.fetch(async () => ({ ok: true, json: async () => ({ responseStatus: 403, quotaFinished: true }) }))
+    await assert.rejects(r.api.translateWithProvider("Hello", "zh-CN", { translator: 5 }), /daily quota/)
+})
+
+test("MyMemory splits Unicode messages without truncating text or protected tokens", async () => {
+    const r = await runtime()
+    const queries = []
+    r.fetch(async url => {
+        const query = new URL(url).searchParams
+        const text = query.get("q")
+        assert.ok(Buffer.byteLength(text, 'utf8') <= 500)
+        queries.push(text)
+        return { ok: true, json: async () => ({ responseStatus: 200, responseData: { translatedText: text } }) }
+    })
+    // Chinese, supplementary-plane characters, boundary whitespace and code placeholders.
+    const original = "Start " + "你好😀".repeat(130) + " [[123]]\n" + "message ".repeat(100)
+    assert.equal(await r.api.translateWithProvider(original, "ja", { translator: 5, mymemory_source: "en" }), original)
+    assert.ok(queries.length > 2)
+    assert.ok(queries.some(text => text.includes('[[123]]')))
+    r.fetch(async () => ({ ok: true, json: async () => ({ responseStatus: '200', responseData: { translatedText: 'A &amp; B &#x1f600; &quot;OK&quot;' } }) }))
+    assert.equal(await r.api.translateWithProvider("Test", "ja", { translator: 5 }), 'A & B 😀 "OK"')
+    let calls = 0
+    r.fetch(async () => { calls++; return { ok: true, json: async () => ({ responseStatus: 429, quotaFinished: true }) } })
+    await assert.rejects(r.api.translateWithProvider(original, "ja", { translator: 5 }), /daily quota/)
+    assert.equal(calls, 1, "Quota errors should stop remaining chunks")
+})
+
+test("cache keys respect source language, target and provider configuration", async () => {
+    const r = await runtime()
+    Object.assign(r.settings, { translator: 5, mymemory_source: "en" })
+    r.fetch(async url => ({ ok: true, json: async () => ({ responseStatus: 200, responseData: { translatedText: new URL(url).searchParams.get("langpair") } }) }))
+    assert.equal(await r.api.translateText("sample"), "en|zh-CN")
+    r.settings.mymemory_source = "ja"
+    assert.equal(await r.api.translateText("sample"), "ja|zh-CN")
+    assert.equal(await r.api.translateText("sample", "de"), "ja|de")
+    assert.equal(r.calls.length, 3)
+})
+
+test("Google merges duplicates, caches results and serializes distinct requests", async () => {
+    const r = await runtime()
+    r.settings.translator = 1
+    r.fetch(async () => ({ ok: true, json: async () => ({ src: "en", sentences: [{ trans: "你好" }] }) }))
+    const first = r.api.translateText("hello google")
+    const duplicate = r.api.translateText("hello google")
+    assert.equal(await first, "你好")
+    assert.equal(await duplicate, "你好")
+    await r.api.translateText("hello google")
+    assert.equal(r.calls.length, 1)
+    await r.api.translateText("different text")
+    assert.equal(r.calls.length, 2)
+    assert.ok(r.calls[1].at - r.calls[0].at >= 1400)
+})
+
+test("Google rate limits and verification responses trigger cooldown without retries", async () => {
+    for (const invalidJSON of [false, true]) {
+        const r = await runtime()
+        r.settings.translator = 1
+        r.fetch(async () => invalidJSON
+            ? { ok: true, json: async () => { throw Error("HTML verification page") } }
+            : { ok: false, status: 429 })
+        await assert.rejects(r.api.translateText("hello"), /Paused for 60s/)
+        await assert.rejects(r.api.translateText("another text"), /cooling down/)
+        assert.equal(r.calls.length, 1)
+    }
+})
+
+
+test("request timeout also covers a stalled response body", async () => {
+    const r = await runtime({ requestTimeout: 25 })
+    r.fetch(async () => ({ ok: true, json: () => new Promise(() => {}) }))
+    await assert.rejects(r.api.fetchJson("https://example.com/stalled"), /timed out/)
 })

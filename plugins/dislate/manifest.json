@@ -1,6 +1,6 @@
 {
     "name": "Dislate Enhanced",
-    "description": "Manual and automatic message translation with Google, DeepLX, Azure, LibreTranslate and OpenAI-compatible services.",
+    "description": "Manual and automatic message translation with Google, DeepLX, Azure, LibreTranslate, OpenAI-compatible services and keyless MyMemory.",
     "authors": [
         {
             "name": "Acquite",

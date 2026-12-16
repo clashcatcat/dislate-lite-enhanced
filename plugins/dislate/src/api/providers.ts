@@ -1,14 +1,18 @@
+import { translateMyMemory } from "./MyMemory"
 import type { Settings } from "../config"
-export const providers = ["DeepL (public DeepLX)", "Google Translate", "Microsoft Translator (Azure)", "LibreTranslate", "OpenAI-compatible"]
+export const providers = ["DeepL (public DeepLX)", "Google Translate", "Microsoft Translator (Azure)", "LibreTranslate", "OpenAI-compatible", "MyMemory (free, no API key)"]
 export async function fetchJson(url: string, options: RequestInit = {}) {
     let timer: ReturnType<typeof setTimeout>
     const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined
-    const response: any = await Promise.race([
-        fetch(url, { ...options, ...(controller ? { signal: controller.signal } : {}) }),
+    const read = async () => {
+        const response = await fetch(url, { ...options, ...(controller ? { signal: controller.signal } : {}) })
+        if (!response.ok) throw Error(`Translation service returned HTTP ${response.status}`)
+        try { return await response.json() } catch { throw Error("Translation service returned invalid JSON") }
+    }
+    return Promise.race([
+        read(),
         new Promise((_, reject) => { timer = setTimeout(() => { controller?.abort(); reject(Error("Translation timed out")) }, 20000) })
     ]).finally(() => clearTimeout(timer))
-    if (!response.ok) throw Error(`Translation service returned HTTP ${response.status}`)
-    try { return await response.json() } catch { throw Error("Translation service returned invalid JSON") }
 }
 async function request(url: string, body: unknown, headers: Record<string, string> = {}) {
     return fetchJson(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) })
@@ -44,6 +48,9 @@ export async function translateWithProvider(text: string, target: string, config
             result = data?.choices?.[0]?.message?.content
             break
         }
+        case 5:
+            result = await translateMyMemory(text, target, config.mymemory_source?.trim() || "en", fetchJson)
+            break
         default: throw Error("Unknown translation provider")
     }
     if (typeof result !== "string" || !result.trim()) throw Error("Translation service returned no text")

@@ -16,9 +16,11 @@ test("built plugin starts, exposes and renders settings, and cleans up", async (
     const code = await readFile('dist/dislate/index.js', 'utf8')
     const manifest = JSON.parse(await readFile('dist/dislate/manifest.json', 'utf8'))
     const listeners = new Map()
+    const navigation = []
     let patches = 0, commands = 0
     const Row = () => {}; Row.Icon = () => {}; Row.Arrow = () => {}
     const React = {
+        Fragment: "Fragment",
         createElement(type, props, ...children) { assert.ok(type, 'Rendered component must exist'); return { type, props, children } },
         useEffect() {}, useState: value => [value, () => {}]
     }
@@ -29,7 +31,7 @@ test("built plugin starts, exposes and renders settings, and cleans up", async (
             findByStoreName: () => ({ getMessage() {}, getChannel() {}, getCurrentUser() { return { id: 'me' } }, getChannelId() { return 'channel' } }),
             common: { React, ReactNative: { ScrollView: 'ScrollView', Text: 'Text', Image: 'Image' },
                 stylesheet: { createThemedStyleSheet: styles => styles }, constants: { Fonts: { PRIMARY_BOLD: 'bold' } },
-                NavigationNative: { useNavigation: () => ({ push() {} }) }, url: { openURL() {} },
+                NavigationNative: { useNavigation: () => ({ push: (route, page) => navigation.push(page) }) }, url: { openURL() {} },
                 FluxDispatcher: { dispatch() {}, subscribe: (type, fn) => listeners.set(type, fn), unsubscribe: type => listeners.delete(type) }
             }
         },
@@ -54,6 +56,19 @@ test("built plugin starts, exposes and renders settings, and cleans up", async (
     const settingsTree = plugin.settings()
     assert.match(JSON.stringify(settingsTree), /Dislate Enhanced/)
     assert.match(JSON.stringify(settingsTree), /Auto translate new messages/)
+    function findLabel(node, label) {
+        if (!node || typeof node !== 'object') return
+        if (node.props?.label === label) return node
+        for (const child of (Array.isArray(node) ? node : node.children ?? [])) {
+            const match = findLabel(child, label)
+            if (match) return match
+        }
+    }
+    vendetta.plugin.storage.translator = 5
+    findLabel(settingsTree, 'Translator').props.onPress()
+    const providerPage = navigation.at(-1).render()
+    assert.match(JSON.stringify(providerPage), /MyMemory source language/)
+    assert.match(JSON.stringify(providerPage), /Free, no API key required/)
     plugin.onUnload()
     assert.equal(patches, 0)
     assert.equal(commands, 0)

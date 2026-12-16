@@ -4,6 +4,7 @@ import Settings from "./settings"
 
 export { settings } from "./config"
 import patchAutoTranslate from "./patches/AutoTranslate"
+import { clearTranslationCache } from "./api"
 import { clearTranslations } from "./translation"
 
 let patches = []
@@ -14,6 +15,6 @@ export default {
         patchCommands(),
         patchAutoTranslate()
     ],
-    onUnload: () => { for (const unpatch of patches) unpatch(); clearTranslations() },
+    onUnload: () => { for (const unpatch of patches) unpatch(); clearTranslations(); clearTranslationCache() },
     settings: Settings
 }
