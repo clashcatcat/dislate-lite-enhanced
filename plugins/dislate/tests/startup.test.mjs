@@ -32,7 +32,7 @@ test("built plugin starts, exposes and renders settings, and cleans up", async (
             findByStoreName: () => ({ getMessage() {}, getChannel() {}, getCurrentUser() { return { id: 'me' } }, getChannelId() { return 'channel' } }),
             common: { React, ReactNative: { ScrollView: 'ScrollView', Text: 'Text', Image: 'Image' },
                 stylesheet: { createThemedStyleSheet: styles => styles }, constants: { Fonts: { PRIMARY_BOLD: 'bold' } },
-                NavigationNative: { useNavigation: () => ({ push: (route, page) => navigation.push(page) }) }, url: { openURL: target => openedURLs.push(target) },
+                NavigationNative: { useNavigation: () => ({ push: (route, page) => navigation.push(page) }) }, url: { openURL: target => openedURLs.push(target) }, clipboard: { setString() {} },
                 FluxDispatcher: { dispatch() {}, subscribe: (type, fn) => listeners.set(type, fn), unsubscribe: type => listeners.delete(type) }
             }
         },
@@ -80,10 +80,13 @@ test("built plugin starts, exposes and renders settings, and cleans up", async (
     assert.equal(openedURLs.length, 1)
     assert.equal(new URL(openedURLs[0]).searchParams.get('q'), 'Hello')
     assert.ok(findLabel(plugin.settings(), 'Google 自动翻译已暂停'))
-    vendetta.plugin.storage.translator = 6
-    const applePage = navigation.at(-1).render()
-    assert.ok(findLabel(applePage, '准备 Apple 翻译语言包'))
-    assert.ok(findLabel(applePage, '检查 Apple 原生支持'))
+    assert.ok(findLabel(googlePage, '在 App 内打开 Google 手动验证'))
+    vendetta.plugin.storage.auto_last_error = 'Full error ' + 'details '.repeat(100)
+    findLabel(plugin.settings(), '自动翻译状态与完整错误').props.onPress()
+    const diagnosticPage = navigation.at(-1).render()
+    assert.ok(JSON.stringify(diagnosticPage).includes(vendetta.plugin.storage.auto_last_error), "Full diagnosis must not be truncated")
+    assert.ok(findLabel(diagnosticPage, '重新检查并恢复'))
+    assert.ok(!JSON.stringify(providerPage).includes('Apple Translate'))
     plugin.onUnload()
     assert.equal(patches, 0)
     assert.equal(commands, 0)

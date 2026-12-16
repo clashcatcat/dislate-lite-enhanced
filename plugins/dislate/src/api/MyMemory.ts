@@ -1,3 +1,4 @@
+import { translationError, isTranslationError } from "./Errors"
 // MyMemory's anonymous GET API requires an explicit language pair and <=500 UTF-8 bytes per query.
 // Keep this independent of TextEncoder, which is unavailable on some React Native runtimes.
 export function utf8Bytes(text: string) {
@@ -37,18 +38,18 @@ let nextRequest = 0
 let blockedUntil = 0
 function requestMyMemory(url: string, fetchJson: (url: string) => Promise<any>) {
     const run = async () => {
-        if (Date.now() < blockedUntil) throw Error("MyMemory is cooling down for 60s after a quota or rate limit response. Try later or select another service.")
+        if (Date.now() < blockedUntil) throw translationError("MyMemory 暂时限流，请等待后重试。", "rate", blockedUntil - Date.now())
         const delay = nextRequest - Date.now()
         if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay))
         nextRequest = Date.now() + 1200
         try {
             const data = await fetchJson(url)
-            if (data?.quotaFinished || Number(data?.responseStatus) === 429) throw Error("MyMemory quota")
+            if (data?.quotaFinished) throw translationError("MyMemory 匿名每日额度已用完，请稍后再用或选择其他服务。", "quota")
+            if (Number(data?.responseStatus) === 429) throw translationError("MyMemory 暂时限流，请等待后重试。", "rate", 60000)
             return data
         } catch (error) {
-            if (/HTTP 429|MyMemory quota/.test(error instanceof Error ? error.message : "")) {
-                blockedUntil = Date.now() + 60000
-                throw Error("MyMemory rate limited or daily quota reached (anonymous allowance: 5,000 characters/day). Paused for 60s; try later or select another service.")
+            if (isTranslationError(error) && error.kind === "rate") {
+                blockedUntil = Date.now() + Math.max(60000, error.retryAfterMs)
             }
             throw error
         }

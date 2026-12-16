@@ -1,4 +1,5 @@
 import { fetchJson } from "./providers"
+import { translationError, isTranslationError } from "./Errors"
 import { settings } from "../config"
 
 // Only this fixed sample is opened in the browser; never include a Discord message.
@@ -10,7 +11,7 @@ let blockedUntil = 0
 const translate = (text: string, source_lang = "auto", target_lang: string, original = false) => {
     if (original) return Promise.resolve({ source_lang, text })
     const run = async () => {
-        if (Date.now() < blockedUntil) throw Error("Google is cooling down for 60s after a failed request. Try later or select another service.")
+        if (Date.now() < blockedUntil) throw translationError("Google 仍在验证/限制后的冷却期，请稍后测试连接。", "blocked", blockedUntil - Date.now())
         const delay = nextRequest - Date.now()
         if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay))
         nextRequest = Date.now() + 1500
@@ -23,13 +24,13 @@ const translate = (text: string, source_lang = "auto", target_lang: string, orig
             settings.google_paused = false
             return { source_lang: typeof data.src === "string" ? data.src : source_lang, text: translated }
         } catch (error) {
-            blockedUntil = Date.now() + 60000
             const blocked = /HTTP (403|429)|invalid JSON|No translation/.test(error instanceof Error ? error.message : "")
-            if (blocked) settings.google_paused = true
-            const reason = blocked
-                ? "Google returned a blocked, limited or invalid response. Google auto translation is paused. Open Translator settings to verify in your browser, then test the plugin connection"
-                : "Google translation request failed"
-            throw Error(`${reason}. Paused for 60s. Try later or select another service.`)
+            if (blocked) {
+                blockedUntil = Date.now() + 60000
+                settings.google_paused = true
+                throw translationError("Google 返回验证页、403/429 或无效响应，已暂停 Google 自动翻译。请在 Translator 中手动验证，再测试插件连接；验证后的会话能否用于翻译，以实际测试为准。", "blocked", 60000)
+            }
+            throw translationError("Google 翻译连接失败，请检查网络或稍后重试。", "network")
         }
     }
     const result = queue.then(run)

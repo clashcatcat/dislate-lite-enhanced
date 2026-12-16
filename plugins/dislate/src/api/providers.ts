@@ -1,13 +1,19 @@
-import { callNative } from "./Native"
+import { translationError, isTranslationError } from "./Errors"
 import { translateMyMemory } from "./MyMemory"
 import type { Settings } from "../config"
-export const providers = ["DeepL (public DeepLX)", "Google Translate", "Microsoft Translator (Azure)", "LibreTranslate", "OpenAI-compatible", "MyMemory (free, no API key)", "Apple Translate (native, iOS 26+)"]
-export async function fetchJson(url: string, options: RequestInit = {}) {
+export const providers = ["DeepL (public DeepLX)", "Google Translate", "Microsoft Translator (Azure)", "LibreTranslate", "OpenAI-compatible", "MyMemory (free, no API key)"]
+export async function fetchJson(url: string, options: RequestInit = {}): Promise<any> {
     let timer: ReturnType<typeof setTimeout>
     const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined
     const read = async () => {
         const response = await fetch(url, { ...options, ...(controller ? { signal: controller.signal } : {}) })
-        if (!response.ok) throw Error(`Translation service returned HTTP ${response.status}`)
+        if (!response.ok) {
+            const retry = response.headers?.get?.("Retry-After")
+            const retryMs = retry ? (/^\d+$/.test(retry) ? Number(retry) * 1000 : Math.max(0, Date.parse(retry) - Date.now())) : 0
+            const kind = response.status === 429 ? "rate" : response.status >= 500 || response.status === 408 ? "network"
+                : [400, 413, 422].includes(response.status) ? "message" : "config"
+            throw translationError(`Translation service returned HTTP ${response.status}`, kind, Number.isFinite(retryMs) ? retryMs : 0)
+        }
         try { return await response.json() } catch { throw Error("Translation service returned invalid JSON") }
     }
     return Promise.race([
@@ -51,11 +57,6 @@ export async function translateWithProvider(text: string, target: string, config
         }
         case 5:
             result = await translateMyMemory(text, target, config.mymemory_source?.trim() || "en", fetchJson)
-            break
-        case 6:
-            result = (await callNative<{ text: string }>("translation.translate", {
-                text, target, source: config.apple_source?.trim() || "auto"
-            })).text
             break
         default: throw Error("Unknown translation provider")
     }

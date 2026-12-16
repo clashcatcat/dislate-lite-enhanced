@@ -5,6 +5,7 @@ import { settings } from "../config"
 import { providers } from "../api/providers"
 import Google, { GOOGLE_CHECK_URL } from "../api/GTranslate"
 import { callNative } from "../api/Native"
+import { saveAutoFailure } from "../autoStatus"
 import { showToast } from "@vendetta/ui/toasts"
 const { FormRow, FormInput } = Forms
 export default () => {
@@ -17,7 +18,8 @@ export default () => {
             await Google.translate("Hello", "en", "zh-CN")
             showToast("Google 插件连接正常；若自动翻译总开关已开启，将恢复处理新消息。")
         } catch (error) {
-            showToast(error instanceof Error ? error.message : "Google 插件连接测试失败")
+            saveAutoFailure(error)
+            showToast("Google 连接未恢复，请在插件设置查看完整原因")
         } finally { setTestingGoogle(false) }
     }
     const input = (field: string, title: string, secret = false, placeholder = "") => <FormInput
@@ -36,6 +38,17 @@ export default () => {
         {settings.translator === 1 && <>
             <FormRow label={settings.google_paused ? "Google 自动翻译已暂停" : "Google 连接与验证"}
                 subLabel="遇到验证页、403 或 429 时暂停 Google 自动翻译，直到实际请求成功。冷却至少 60 秒；不会自动重复尝试。" />
+            <FormRow label="在 App 内打开 Google 手动验证"
+                subLabel="需要新版 Distra dylib。使用内嵌网页显示固定示例 Hello，由你手动操作；网页与现有翻译 fetch 会话仍可能不同。关闭后请测试插件连接，不会自动宣称验证成功。"
+                onPress={async () => {
+                    try {
+                        await callNative("browser.openGoogle", undefined, 180000)
+                        showToast("请点击测试插件连接，确认翻译是否恢复")
+                    } catch (error) {
+                        saveAutoFailure(error, true)
+                        showToast("应用内验证入口不可用，请在插件设置查看完整原因")
+                    }
+                }} />
             <FormRow label="在浏览器打开 Google 验证页"
                 subLabel="使用固定示例 Hello，不发送聊天内容。请保持与 Discord 相同的网络；若出现人机验证，请手动完成后返回。浏览器会话能否用于插件，需下面的测试确认。"
                 onPress={() => {
@@ -51,24 +64,6 @@ export default () => {
         </>}
         {settings.translator === 2 && <FormRow label="Azure has a free F0 tier"
             subLabel="The official free tier still requires an Azure account and API key. Select F0 when creating your Translator resource." />}
-        {settings.translator === 6 && <>
-            {input("apple_source", "Apple 源语言（auto 自动识别）", false, "auto")}
-            {input("apple_prepare_source", "准备语言包的源语言", false, "en")}
-            <FormRow label="准备 Apple 翻译语言包" subLabel="按系统提示确认下载。默认准备英语到当前目标语言；多语言频道需要分别准备相应语言对。"
-                onPress={async () => {
-                    try {
-                        await callNative("translation.prepare", { source: settings.apple_prepare_source?.trim() || "en", target: settings.target_lang }, 180000)
-                        showToast("Apple 翻译语言包已准备")
-                    } catch (error) { showToast(error instanceof Error ? error.message : "语言包准备失败") }
-                }} />
-            <FormRow label="检查 Apple 原生支持" subLabel="需要带 Apple 翻译桥接的 Distra dylib 和 iOS 26+；翻译消息时不会自动弹出语言包下载窗口。"
-                onPress={async () => {
-                    try {
-                        const info = await callNative<{ supported: boolean }>("translation.info")
-                        showToast(info.supported ? "Apple 原生翻译可用" : "系统版本不支持，需要 iOS 26+")
-                    } catch (error) { showToast(error instanceof Error ? error.message : "原生桥接不可用") }
-                }} />
-        </>}
         {settings.translator === 5 && <>
             {input("mymemory_source", "MyMemory source language (default: en)", false, "en")}
             <FormRow label="Free, no API key required" subLabel="Default: English (en). Change to ja for Japanese, etc. MyMemory requires a fixed source language, not auto detection. Anonymous quota: 5,000 characters/day. Long messages are split into requests of up to 500 UTF-8 bytes." />

@@ -4,10 +4,11 @@ import { build } from "esbuild"
 import vm from "node:vm"
 import path from "node:path"
 
-async function runtime({ requestTimeout = 20000 } = {}) {
+async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
     const messages = new Map()
     const listeners = new Map()
     const settings = { translator: 2, azure_key: "test-key", target_lang: "zh-CN", auto_enabled: false, auto_mode: "new" }
+    Object.assign(settings, initialSettings)
     const calls = [], updates = [], toasts = []
     let nativeImpl = async () => { throw Error("native bridge unavailable") }
     let selected = "channel"
@@ -37,9 +38,23 @@ async function runtime({ requestTimeout = 20000 } = {}) {
             export const showToast = text => globalThis.mocks.toasts.push(text);
         ` }))
     } }] })
+    const timers = new Map()
+    const setTimer = (fn, ms, ...args) => {
+        const delay = ms === 20000 ? requestTimeout : ms
+        const handle = setTimeout(() => { timers.delete(handle); fn(...args) }, delay)
+        timers.set(handle, { due: Clock.now() + delay, fn: () => fn(...args) })
+        return handle
+    }
+    const clearTimer = handle => { timers.delete(handle); clearTimeout(handle) }
+    const tick = async ms => {
+        clockOffset += ms
+        const due = [...timers.entries()].filter(([, timer]) => timer.due <= Clock.now())
+        for (const [handle, timer] of due) { clearTimer(handle); timer.fn() }
+        await new Promise(resolve => setTimeout(resolve, 0))
+    }
     const context = { distra: { native: { call: (...args) => nativeImpl(...args) } }, Date: Clock, module: { exports: {} }, mocks: { settings, stores, dispatcher, toasts },
         fetch: async (url, options) => { calls.push({ at: Date.now(), url, options, body: options?.body && JSON.parse(options.body) }); return fetchImpl(url, options) },
-        setTimeout: (fn, ms, ...args) => setTimeout(fn, ms === 20000 ? requestTimeout : ms, ...args), clearTimeout, AbortController, URLSearchParams }
+        setTimeout: setTimer, clearTimeout: clearTimer, AbortController, URLSearchParams }
     vm.runInNewContext(bundle.outputFiles[0].text, context)
     const add = (id, extra = {}) => {
         const message = { id, channel_id: "channel", content: "Hello", author: { id: "other" }, type: 0, ...extra }
@@ -47,7 +62,7 @@ async function runtime({ requestTimeout = 20000 } = {}) {
         return message
     }
     return { api: context.module.exports, calls, updates, settings, messages, toasts, listeners, add,
-        fetch: fn => { fetchImpl = fn }, select: channel => { selected = channel }, advance: ms => { clockOffset += ms }, native: fn => { nativeImpl = fn } }
+        fetch: fn => { fetchImpl = fn }, select: channel => { selected = channel }, advance: ms => { clockOffset += ms }, native: fn => { nativeImpl = fn }, tick }
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -172,7 +187,7 @@ test("MyMemory is keyless, preserves formatting, and stops on quota or service e
     r.fetch(async () => ({ ok: true, json: async () => ({ responseStatus: 403, responseData: { translatedText: "ERROR" } }) }))
     await assert.rejects(r.api.translateWithProvider("Hello", "zh-CN", { translator: 5 }), /language pair/)
     r.fetch(async () => ({ ok: true, json: async () => ({ responseStatus: 403, quotaFinished: true }) }))
-    await assert.rejects(r.api.translateWithProvider("Hello", "zh-CN", { translator: 5 }), /daily quota/)
+    await assert.rejects(r.api.translateWithProvider("Hello", "zh-CN", { translator: 5 }), /每日额度/)
 })
 
 test("MyMemory splits Unicode messages without truncating text or protected tokens", async () => {
@@ -194,7 +209,7 @@ test("MyMemory splits Unicode messages without truncating text or protected toke
     assert.equal(await r.api.translateWithProvider("Test", "ja", { translator: 5 }), 'A & B 😀 "OK"')
     let calls = 0
     r.fetch(async () => { calls++; return { ok: true, json: async () => ({ responseStatus: 429, quotaFinished: true }) } })
-    await assert.rejects(r.api.translateWithProvider(original, "ja", { translator: 5 }), /daily quota/)
+    await assert.rejects(r.api.translateWithProvider(original, "ja", { translator: 5 }), /每日额度/)
     assert.equal(calls, 1, "Quota errors should stop remaining chunks")
 })
 
@@ -231,8 +246,8 @@ test("Google rate limits and verification responses trigger cooldown without ret
         r.fetch(async () => invalidJSON
             ? { ok: true, json: async () => { throw Error("HTML verification page") } }
             : { ok: false, status: 429 })
-        await assert.rejects(r.api.translateText("hello"), /Paused for 60s/)
-        await assert.rejects(r.api.translateText("another text"), /cooling down/)
+        await assert.rejects(r.api.translateText("hello"), /已暂停/)
+        await assert.rejects(r.api.translateText("another text"), /冷却期/)
         assert.equal(r.calls.length, 1)
         assert.equal(r.settings.google_paused, true)
     }
@@ -272,15 +287,15 @@ test("blocked Google auto translation stays paused until a real plugin test succ
 
 test("visible mode translates only viewport messages and follows scrolling, not channel history", async () => {
     const r = await runtime()
-    Object.assign(r.settings, { auto_enabled: true, auto_mode: "visible", translator: 6 })
+    Object.assign(r.settings, { auto_enabled: true, auto_mode: "visible", translator: 2 })
     r.add("visible-a")
     r.add("history-b", { content: "Old history" })
     r.add("incoming-c", { content: "New but off-screen" })
     let ids = ["visible-a"], scrolling = false
     const translated = []
-    r.native(async (method, options) => {
+    r.fetch(async (_, options) => { translated.push(JSON.parse(options.body)[0].Text); return { ok: true, json: async () => [{ translations: [{ text: "译文" }] }] } })
+    r.native(async method => {
         if (method === "chat.visibleMessages") return { supported: true, ids, scrolling }
-        if (method === "translation.translate") { translated.push(options.text); return { text: "译文" } }
         throw Error("Unexpected native method")
     })
     const stop = r.api.auto()
@@ -293,7 +308,7 @@ test("visible mode translates only viewport messages and follows scrolling, not 
     await wait(550)
     assert.equal(translated.length, 1, "Do not translate fast-scrolling cells")
     scrolling = false
-    await wait(600)
+    await wait(1000)
     assert.deepEqual(translated, ["Hello", "Old history"])
     assert.match(r.messages.get("channel:history-b").content, /译文/)
     stop(); r.api.clearTranslations()
@@ -301,39 +316,39 @@ test("visible mode translates only viewport messages and follows scrolling, not 
 
 test("visible mode rechecks viewport before applying a slow translation", async () => {
     const r = await runtime()
-    Object.assign(r.settings, { auto_enabled: true, auto_mode: "visible", translator: 6 })
+    Object.assign(r.settings, { auto_enabled: true, auto_mode: "visible", translator: 2 })
     r.add("slow")
     let ids = ["slow"], finish
     r.native(async method => {
         if (method === "chat.visibleMessages") return { supported: true, ids, scrolling: false }
-        if (method === "translation.translate") return new Promise(resolve => { finish = resolve })
         throw Error("Unexpected method")
     })
+    r.fetch(() => new Promise(resolve => { finish = resolve }))
     const stop = r.api.auto()
     await wait(200)
     assert.equal(typeof finish, "function")
     ids = [] // Scroll away before the polling timer runs again.
-    finish({ text: "Should not apply" })
+    finish({ ok: true, json: async () => [{ translations: [{ text: "Should not apply" }] }] })
     await wait(50)
     assert.equal(r.messages.get("channel:slow").content, "Hello")
     stop(); r.api.clearTranslations()
 })
 
-test("Apple provider delegates to native translation and visible mode never scans history on an old host", async () => {
-    const r = await runtime()
-    r.native(async (method, options) => {
-        assert.equal(method, "translation.translate")
-        assert.equal(options.source, "auto")
-        assert.equal(options.target, "zh-CN")
-        return { text: "苹果译文" }
-    })
-    assert.equal(await r.api.translateWithProvider("Hello", "zh-CN", { translator: 6 }), "苹果译文")
+test("removed Apple selection migrates to keyless MyMemory and an old host pauses visible mode", async () => {
+    const r = await runtime({ initialSettings: { translator: 6, apple_source: "en" } })
+    assert.equal(r.settings.translator, 5)
+    assert.equal(r.settings.apple_source, undefined)
+    assert.equal(r.api.providers.length, 6)
     Object.assign(r.settings, { auto_enabled: true, auto_mode: "visible" })
     r.native(async () => { throw Error("Unknown method chat.visibleMessages") })
     r.add("offscreen")
     const stop = r.api.auto()
     await wait(150)
     assert.equal(r.calls.length, 0)
+    assert.equal(r.toasts.length, 1)
+    assert.equal(r.settings.auto_status, "paused")
+    assert.match(r.settings.auto_last_error, /Unknown method/)
+    await r.tick(61000)
     assert.equal(r.toasts.length, 1)
     stop()
 })
@@ -346,4 +361,105 @@ test("unload during the visibility precheck cannot start a translation request",
     permit(true)
     await pending
     assert.equal(r.calls.length, 0)
+})
+
+test("temporary network failure retries the queued message without a new incoming event", async () => {
+    const r = await runtime()
+    r.settings.auto_enabled = true
+    let requests = 0
+    r.fetch(async () => ++requests === 1 ? { ok: false, status: 503 }
+        : { ok: true, json: async () => [{ translations: [{ text: "恢复成功" }] }] })
+    const stop = r.api.auto()
+    r.listeners.get("MESSAGE_CREATE")({ message: r.add("retry") })
+    await wait(160)
+    assert.equal(r.settings.auto_status, "backoff")
+    assert.match(r.settings.auto_last_error, /HTTP 503/)
+    await r.tick(5100)
+    assert.equal(requests, 2)
+    assert.match(r.messages.get("channel:retry").content, /恢复成功/)
+    assert.notEqual(r.settings.auto_status, "paused")
+    assert.equal(r.toasts.length, 1)
+    stop(); r.api.clearTranslations()
+})
+
+test("rate limiting stops after three failures without repeating 60-second notifications", async () => {
+    const r = await runtime()
+    r.settings.auto_enabled = true
+    r.fetch(async () => ({ ok: false, status: 429, headers: { get: () => "90" } }))
+    const stop = r.api.auto()
+    r.listeners.get("MESSAGE_CREATE")({ message: r.add("limited") })
+    await wait(160)
+    assert.equal(r.settings.auto_status, "backoff")
+    assert.ok(r.settings.auto_retry_at - Date.now() > 85000, "Honor Retry-After")
+    await r.tick(91000)
+    assert.equal(r.calls.length, 2)
+    await r.tick(121000)
+    assert.equal(r.calls.length, 3)
+    assert.equal(r.settings.auto_status, "paused")
+    await r.tick(1000000)
+    assert.equal(r.calls.length, 3)
+    assert.equal(r.toasts.length, 1)
+    stop()
+})
+
+test("missing credentials pause once and correcting the configuration resumes the visible message", async () => {
+    const r = await runtime()
+    Object.assign(r.settings, { auto_enabled: true, auto_mode: "visible", azure_key: "" })
+    r.add("config")
+    r.native(async () => ({ supported: true, ids: ["config"], scrolling: false }))
+    const stop = r.api.auto()
+    await wait(160)
+    assert.equal(r.settings.auto_status, "paused")
+    assert.equal(r.settings.auto_error_kind, "config")
+    await r.tick(3600000)
+    assert.equal(r.toasts.length, 1)
+    assert.equal(r.calls.length, 0)
+    r.settings.azure_key = "corrected-key"
+    await r.tick(600)
+    await wait(150)
+    assert.equal(r.calls.length, 1)
+    assert.match(r.messages.get("channel:config").content, /你好/)
+    stop(); r.api.clearTranslations()
+})
+
+test("one HTTP 400 message is skipped while other visible messages continue", async () => {
+    const r = await runtime()
+    Object.assign(r.settings, { auto_enabled: true, auto_mode: "visible" })
+    r.add("bad", { content: "Bad input" }); r.add("good", { content: "Good input" })
+    r.native(async () => ({ supported: true, ids: ["bad", "good"], scrolling: false }))
+    r.fetch(async (_, options) => JSON.parse(options.body)[0].Text.startsWith("Bad") ? { ok: false, status: 400 }
+        : { ok: true, json: async () => [{ translations: [{ text: "好消息" }] }] })
+    const stop = r.api.auto()
+    await wait(1550)
+    assert.equal(r.messages.get("channel:bad").content, "Bad input")
+    assert.match(r.messages.get("channel:good").content, /好消息/)
+    assert.notEqual(r.settings.auto_status, "paused")
+    await r.tick(61000)
+    await wait(150)
+    assert.equal(r.calls.length, 2)
+    stop(); r.api.clearTranslations()
+})
+
+test("an error from the previous service cannot pause the newly selected service or lose a pending message", async () => {
+    const r = await runtime()
+    Object.assign(r.settings, { auto_enabled: true, auto_mode: "visible" })
+    r.add("switch")
+    let finishOld
+    r.native(async () => ({ supported: true, ids: ["switch"], scrolling: false }))
+    r.fetch(async url => url.includes('microsofttranslator') ? new Promise(resolve => { finishOld = resolve })
+        : { ok: true, json: async () => ({ translatedText: "新服务成功" }) })
+    const stop = r.api.auto()
+    await wait(160)
+    assert.equal(typeof finishOld, "function")
+    Object.assign(r.settings, { translator: 3, libre_url: "https://libre.example" })
+    await r.tick(600)
+    await wait(150)
+    finishOld({ ok: false, status: 503 })
+    await wait(0)
+    await r.tick(1400)
+    await wait(150)
+    assert.match(r.messages.get("channel:switch").content, /新服务成功/)
+    assert.equal(r.toasts.length, 0)
+    assert.notEqual(r.settings.auto_status, "paused")
+    stop(); r.api.clearTranslations()
 })

@@ -4,104 +4,167 @@ import { showToast } from "@vendetta/ui/toasts"
 import { settings } from "../config"
 import { translateMessage, isTranslated } from "../translation"
 import { visibleMessages } from "../api/Native"
+import { translationError, isTranslationError } from "../api/Errors"
+import { saveAutoFailure, setAutoStatus } from "../autoStatus"
 
 export default function patchAutoTranslate() {
     const SelectedChannelStore = findByStoreName("SelectedChannelStore")
     const UserStore = findByStoreName("UserStore")
     const MessageStore = findByStoreName("MessageStore")
-    let stopped = false, busy = false
+    let stopped = false, paused = false, pauseKind = ""
+    let epoch = 0, signature = "", failures = 0, retryAt = 0, nextDrainAt = 0, notified = ""
+    let job: { epoch: number } | undefined
     let drainTimer: ReturnType<typeof setTimeout>, pollTimer: ReturnType<typeof setTimeout>
-    let cooldown = 0, lastWarning = 0, nextDrainAt = 0
     let selected = "", scrolling = false
     let visible = new Set<string>()
     const queue = new Map<string, any>()
     const processed = new Map<string, string>()
+    const skipped = new Map<string, string>()
     const channel = () => SelectedChannelStore?.getChannelId?.()
     const keyOf = (message: any) => `${message.channel_id}:${message.id}`
-    const stamp = (message: any) => JSON.stringify([message.content, settings.translator, settings.target_lang, settings.mymemory_source, settings.apple_source])
-    const eligible = (message: any) => !stopped && settings.auto_enabled
-        && !(settings.translator === 1 && settings.google_paused)
+    const stamp = (message: any) => JSON.stringify([message.content, settings.translator, settings.target_lang, settings.mymemory_source])
+    const configSignature = () => JSON.stringify([settings.auto_enabled, settings.auto_mode, settings.translator,
+        settings.target_lang, settings.mymemory_source, settings.azure_key, settings.azure_region,
+        settings.libre_url, settings.libre_key, settings.ai_url, settings.ai_key, settings.ai_model, settings.auto_resume_nonce])
+    function syncConfig() {
+        const current = configSignature()
+        if (signature !== current) {
+            signature = current; epoch++; job = undefined
+            paused = false; pauseKind = ""; failures = 0; retryAt = 0; nextDrainAt = 0; notified = ""
+            queue.clear(); visible.clear(); processed.clear(); skipped.clear()
+            clearTimeout(drainTimer)
+            setAutoStatus(settings.auto_enabled ? "idle" : "off")
+        }
+        if (settings.translator === 1 && settings.google_paused) {
+            paused = true; pauseKind = "blocked"
+            setAutoStatus("paused", 0, "Google 返回验证或限制响应。请在 Translator 中手动验证并测试插件连接，或选择其他服务。")
+        } else if (paused && pauseKind === "blocked") {
+            paused = false; pauseKind = ""; failures = 0; retryAt = 0
+            setAutoStatus("idle")
+        }
+    }
+    const eligible = (message: any) => Boolean(message) && !stopped && !paused && settings.auto_enabled
         && message.channel_id === channel()
         && (settings.auto_mode !== "visible" || (!scrolling && visible.has(message.id)))
         && message.author?.id !== UserStore?.getCurrentUser?.()?.id
         && message.type === 0 && typeof message.content === "string" && message.content.length <= 4000
         && /\p{L}/u.test(message.content.replace(/```[\s\S]*?```|`[^`\n]+`|https?:\/\/\S+|<[^>]+>/g, ""))
-    async function allowedNow(message: any) {
-        if (!eligible(message)) return false
+    async function allowedNow(message: any, version: number) {
+        syncConfig()
+        if (version !== epoch || !eligible(message)) return false
         if (settings.auto_mode === "visible") {
             const snapshot = await visibleMessages()
-            if (!snapshot.supported) return false
-            visible = new Set(snapshot.ids)
-            scrolling = snapshot.scrolling
+            syncConfig()
+            if (version !== epoch || stopped) return false
+            if (!snapshot.supported) throw translationError("当前 Discord 的可见消息接口不兼容；不会扫描整个频道。", "bridge")
+            visible = new Set(snapshot.ids); scrolling = snapshot.scrolling
         }
-        return eligible(message)
+        return version === epoch && eligible(message)
+    }
+    function scheduleDrain() {
+        clearTimeout(drainTimer)
+        if (!stopped && !paused && !job && queue.size) {
+            drainTimer = setTimeout(drain, Math.max(100, nextDrainAt - Date.now(), retryAt - Date.now()))
+        }
+    }
+    function fail(error: unknown, viewport: boolean, message?: any) {
+        const failure = saveAutoFailure(error, viewport)
+        const fingerprint = `${failure.kind}:${failure.detail}`
+        if (notified !== fingerprint) {
+            notified = fingerprint
+            showToast("自动翻译遇到问题，请在插件设置查看完整原因")
+        }
+        if (failure.kind === "message" && message) {
+            skipped.set(keyOf(message), stamp(message))
+            if (skipped.size > 500) skipped.delete(skipped.keys().next().value)
+            setAutoStatus("idle", 0, "已跳过一条无法翻译的消息，其他可见消息继续处理。")
+            return
+        }
+        if (["config", "bridge", "quota", "blocked"].includes(failure.kind)) {
+            paused = true; pauseKind = failure.kind; queue.clear(); retryAt = 0
+            setAutoStatus("paused", 0, failure.kind === "bridge" ? "宿主接口不可用。请查看完整错误并检查或更新 Distra dylib，然后点击重新检查并恢复。"
+                : failure.kind === "quota" ? "翻译服务额度已用完。请等待额度恢复或选择其他服务。"
+                : failure.kind === "blocked" ? "Google 验证或限制需要手动处理；详情见 Translator。"
+                : "翻译服务配置有误。修改配置后会自动重新检查，也可以点击重新检查并恢复。")
+            return
+        }
+        failures++
+        if (failures >= 3) {
+            paused = true; pauseKind = "retries"; queue.clear(); retryAt = 0
+            setAutoStatus("paused", 0, "连续失败 3 次，已停止自动重试。请查看完整错误，修复后点击重新检查并恢复。")
+            return
+        }
+        const delay = Math.max(failure.retryAfterMs, failure.kind === "rate" ? 60000 * 2 ** (failures - 1) : 5000 * 2 ** (failures - 1))
+        retryAt = Date.now() + delay
+        if (message && eligible(message)) queue.set(keyOf(message), message)
+        setAutoStatus("backoff", retryAt, `暂时${failure.kind === "rate" ? "限流" : "连接失败"}，等待后自动重试；连续失败最多 3 次。`)
     }
     async function drain() {
-        if (busy || stopped || Date.now() < cooldown) return
+        syncConfig()
+        if (stopped || paused || job || Date.now() < retryAt) { scheduleDrain(); return }
         const next = queue.entries().next().value
         if (!next) return
         queue.delete(next[0])
         const message = MessageStore.getMessage(next[1].channel_id, next[1].id) ?? next[1]
-        if (!eligible(message) || isTranslated(message) || processed.get(next[0]) === stamp(message)) {
-            drainTimer = setTimeout(drain, 0); return
-        }
-        busy = true
+        if (!eligible(message) || isTranslated(message) || processed.get(next[0]) === stamp(message) || skipped.get(next[0]) === stamp(message)) { scheduleDrain(); return }
+        const active = { epoch }; job = active
         const originalStamp = stamp(message)
+        setAutoStatus("running")
         try {
-            await translateMessage(message, () => allowedNow(message))
-            if (eligible(message)) {
+            const outcome = await translateMessage(message, () => allowedNow(message, active.epoch))
+            syncConfig()
+            if (stopped || active.epoch !== epoch) return
+            if (outcome === "pending" && eligible(message)) queue.set(next[0], message)
+            if ((outcome === "translated" || outcome === "unchanged") && eligible(message)) {
                 processed.set(next[0], originalStamp)
                 if (processed.size > 500) processed.delete(processed.keys().next().value)
             }
+            if (outcome === "translated" || outcome === "unchanged") { failures = 0; retryAt = 0 }
+            setAutoStatus("idle")
         } catch (error) {
-            if (!stopped) {
-                cooldown = Date.now() + 60000
-                queue.clear()
-                showToast(`Auto translation paused for 60s: ${error instanceof Error ? error.message : "Service unavailable"}`)
-            }
+            syncConfig()
+            if (!stopped && active.epoch === epoch) fail(error, false, message)
         } finally {
-            busy = false
-            nextDrainAt = Date.now() + (settings.translator === 6 ? 0 : 1200)
-            if (!stopped) drainTimer = setTimeout(drain, Math.max(0, nextDrainAt - Date.now()))
+            if (job === active) {
+                job = undefined
+                nextDrainAt = Date.now() + 1200
+                scheduleDrain()
+            }
         }
     }
     const enqueue = (message: any) => {
-        if (!message || !eligible(message) || isTranslated(message) || processed.get(keyOf(message)) === stamp(message)
-            || Date.now() < cooldown || queue.size >= 30) return
+        if (!eligible(message) || isTranslated(message) || processed.get(keyOf(message)) === stamp(message)
+            || skipped.get(keyOf(message)) === stamp(message) || queue.size >= 30) return
         queue.set(keyOf(message), message)
-        if (!busy) { clearTimeout(drainTimer); drainTimer = setTimeout(drain, Math.max(100, nextDrainAt - Date.now())) }
+        scheduleDrain()
     }
-    const onMessage = ({ message }: any) => { if (settings.auto_mode !== "visible") enqueue(message) }
-    const onChannelSelect = () => { visible.clear(); queue.clear(); selected = "" }
+    const onMessage = ({ message }: any) => { syncConfig(); if (settings.auto_mode !== "visible") enqueue(message) }
+    const onChannelSelect = () => { epoch++; job = undefined; visible.clear(); queue.clear(); selected = ""; clearTimeout(drainTimer) }
     async function poll() {
+        syncConfig()
+        const version = epoch
         try {
-            if (stopped) return
-            if (!settings.auto_enabled || settings.auto_mode !== "visible") {
-                visible.clear()
-                return
-            }
+            if (stopped || paused || !settings.auto_enabled || settings.auto_mode !== "visible" || Date.now() < retryAt) return
             const current = channel()
             if (current !== selected) { selected = current; visible.clear(); queue.clear() }
             const snapshot = await visibleMessages()
-            if (stopped || !settings.auto_enabled || settings.auto_mode !== "visible" || current !== channel()) return
-            if (!snapshot.supported) throw Error("当前 Discord 的可见消息接口不兼容；不会扫描整个频道。")
-            scrolling = Boolean(snapshot.scrolling)
-            visible = new Set(snapshot.ids)
+            syncConfig()
+            if (stopped || paused || version !== epoch || !settings.auto_enabled || settings.auto_mode !== "visible" || current !== channel()) return
+            if (!snapshot.supported || !Array.isArray(snapshot.ids)) throw translationError("当前 Discord 的可见消息接口不兼容；不会扫描整个频道。", "bridge")
+            scrolling = Boolean(snapshot.scrolling); visible = new Set(snapshot.ids)
             for (const [key, message] of queue) if (!eligible(message)) queue.delete(key)
             if (!scrolling) for (const id of visible) enqueue(MessageStore.getMessage(current, id))
         } catch (error) {
-            visible.clear(); queue.clear()
-            if (!stopped && Date.now() - lastWarning > 60000) {
-                lastWarning = Date.now()
-                showToast(error instanceof Error ? error.message : "可见范围接口不可用，需要新版 Distra dylib")
-            }
+            syncConfig()
+            if (!stopped && version === epoch) { visible.clear(); queue.clear(); fail(error, true) }
         } finally { if (!stopped) pollTimer = setTimeout(poll, 500) }
     }
+    syncConfig()
     FluxDispatcher.subscribe("MESSAGE_CREATE", onMessage)
     FluxDispatcher.subscribe("CHANNEL_SELECT", onChannelSelect)
     pollTimer = setTimeout(poll, 0)
     return () => {
-        stopped = true; clearTimeout(drainTimer); clearTimeout(pollTimer); queue.clear(); visible.clear()
+        stopped = true; epoch++; clearTimeout(drainTimer); clearTimeout(pollTimer); queue.clear(); visible.clear()
         FluxDispatcher.unsubscribe("MESSAGE_CREATE", onMessage)
         FluxDispatcher.unsubscribe("CHANNEL_SELECT", onChannelSelect)
     }

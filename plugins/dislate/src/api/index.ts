@@ -7,7 +7,7 @@ const cache = new Map<string, { expires: number, promise: Promise<string> }>()
 export function clearTranslationCache() { cache.clear() }
 export function translateText(text: string, target = settings.target_lang): Promise<string> {
     const config = { ...settings }
-    const key = JSON.stringify([config.translator, target, config.mymemory_source, config.apple_source, config.azure_key, config.azure_region,
+    const key = JSON.stringify([config.translator, target, config.mymemory_source, config.azure_key, config.azure_region,
         config.libre_url, config.libre_key, config.ai_url, config.ai_key, config.ai_model, text])
     const existing = cache.get(key)
     if (existing && existing.expires > Date.now()) return existing.promise

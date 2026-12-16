@@ -15,17 +15,18 @@ function update(message: any, content: string) {
 }
 export async function translateMessage(message: any, allowed: () => boolean | Promise<boolean> = () => true) {
     const key = keyOf(message)
-    if (pending.has(key)) return
+    if (pending.has(key)) return "pending"
     const current = MessageStore.getMessage(message.channel_id, message.id)
-    if (!current?.content || isTranslated(current)) return
+    if (!current?.content || isTranslated(current)) return "skipped"
     const original = current.content
     const version = generation
     const target = settings.target_lang
     pending.add(key)
     try {
-        if (!await allowed() || version !== generation) return
+        if (!await allowed() || version !== generation) return "skipped"
         const text = await translateText(original, target)
-        if (!await allowed() || version !== generation || MessageStore.getMessage(message.channel_id, message.id)?.content !== original) return
+        if (!await allowed() || version !== generation || MessageStore.getMessage(message.channel_id, message.id)?.content !== original) return "skipped"
+        if (text.trim() === original.trim()) return "unchanged"
         const rendered = settings.immersive_enabled ? `${original}\n${text} \`[${target.toLowerCase()}]\`` : `${text} \`[${target.toLowerCase()}]\``
         cache.set(key, { original, rendered })
         if (cache.size > 500) {
@@ -36,6 +37,7 @@ export async function translateMessage(message: any, allowed: () => boolean | Pr
             cache.delete(oldest)
         }
         update(current, rendered)
+        return "translated"
     } finally { pending.delete(key) }
 }
 export function revertMessage(message: any) {

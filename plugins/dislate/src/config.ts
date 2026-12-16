@@ -13,9 +13,14 @@ export interface Settings {
     ai_model?: string
     mymemory_source?: string
     google_paused?: boolean
-    apple_source?: string
-    apple_prepare_source?: string
     auto_mode?: "visible" | "new"
+    auto_status?: string
+    auto_retry_at?: number
+    auto_pause_reason?: string
+    auto_last_error?: string
+    auto_error_kind?: string
+    auto_error_at?: number
+    auto_resume_nonce?: number
 }
 export const settings: Settings = storage
 settings.target_lang ??= "en"
@@ -24,6 +29,11 @@ settings.immersive_enabled ??= true
 settings.auto_enabled ??= false
 settings.mymemory_source ??= "en"
 settings.google_paused ??= false
-settings.apple_source ??= "auto"
-settings.apple_prepare_source ??= "en"
 settings.auto_mode ??= "visible"
+// Migrate the removed Apple provider without leaving an invalid provider selected.
+if (settings.translator === 6) {
+    settings.translator = 5
+    settings.auto_last_error = "Apple 本机翻译已移除，已切换到免 Key 的 MyMemory。请确认源语言（默认 en）与目标语言。"
+}
+delete (storage as any).apple_source
+delete (storage as any).apple_prepare_source

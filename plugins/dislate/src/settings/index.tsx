@@ -10,6 +10,8 @@ import TargetLang from "./TargetLang"
 import TranslatorPage from "./TranslatorPage"
 import { providers } from "../api/providers"
 import { visibleMessages } from "../api/Native"
+import AutoStatus from "./AutoStatus"
+import { autoStatusLabel } from "../autoStatus"
 import { showToast } from "@vendetta/ui/toasts"
 
 const { ScrollView, Text } = ReactNative
@@ -33,10 +35,12 @@ export default () => {
 
     return (
         <ScrollView>
-            <Text style={styles.subheaderText}>Dislate Enhanced · 1.3.0</Text>
+            <Text style={styles.subheaderText}>Dislate Enhanced · 1.4.0</Text>
+            <FormRow label="自动翻译状态与完整错误" subLabel={autoStatusLabel()}
+                onPress={() => navigation.push("VendettaCustomPage", { title: "自动翻译诊断", render: AutoStatus })} />
             <FormSwitchRow
                 label="自动翻译"
-                subLabel="默认只翻译当前屏幕可见的聊天消息，滚动停止后处理新出现的消息。需要新版 Distra dylib；消息会发送给选定服务（Apple 为本机翻译）。"
+                subLabel="默认只翻译当前屏幕可见的聊天消息，滚动停止后处理新出现的消息。需要新版 Distra dylib；消息会发送给选定服务。"
                 value={settings.auto_enabled}
                 onValueChange={(value) => { settings.auto_enabled = value }}
             />
