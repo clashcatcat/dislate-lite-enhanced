@@ -1,14 +1,14 @@
 # Dislate Enhanced
 
-安装 URL：**https://clashcatcat.github.io/dislate-lite-enhanced/dislate/**
+已发布安装 URL：**https://clashcatcat.github.io/dislate-lite-enhanced/dislate/**
 
-在 Distra 插件页面通过 URL 安装，先停用原版 Dislate Lite。
+源码仓库：https://github.com/clashcatcat/dislate-lite-enhanced
 
-修复内置插件同名拦截：修改版现名 Dislate Enhanced。此前安装后显示 Running: No 且没有设置的用户，点击 Check for update，再关闭/开启 Enabled；仍未刷新时重启 Distra。设置 → Translator 配置新服务，再开启 Auto translate new messages。
+在 Distra 中先停用旧版，再通过上述 URL 安装。
 
-基于 [Rico040/bunny-plugins](https://github.com/Rico040/bunny-plugins)，保留原作者署名与 CC0-1.0 许可。
+修复：外部插件已改名为 Dislate Enhanced，避免被 Distra 按内置插件同名规则拦截。已安装旧修改版的用户，请 Check for update，然后关闭并重新开启 Enabled；仍未刷新时重新启动 Distra。
 
-在原版长按翻译与 `/translate` 的基础上，增加三种翻译后端，以及当前频道新消息自动翻译。保留 Google 和公共 DeepLX；默认沿用原翻译服务，自动翻译默认关闭。
+在原版长按翻译与 `/translate` 的基础上，增加四种翻译后端，以及当前频道新消息自动翻译。保留 Google 和公共 DeepLX；默认沿用原翻译服务，自动翻译默认关闭。
 
 ## 服务选择
 
@@ -17,6 +17,7 @@
 | Microsoft Translator / Azure | API key，部分资源还需要 region | 优先考虑正式翻译 API；有服务配额和限流 |
 | LibreTranslate | HTTPS 服务地址，可选 API key | 自建服务，语言支持取决于服务器安装的模型 |
 | OpenAI 兼容接口 | API base URL、API key、model ID | 已有兼容 Chat Completions 的模型服务；翻译质量、延迟与费用取决于模型 |
+| MyMemory | 无需账户或 API key，源语言默认 en | 匿名免费额度每天 5,000 字符；需固定源语言 |
 | Google / 公共 DeepLX | 沿用原版接口 | 兼容旧配置；公共接口仍可能验证、限流或失效 |
 
 Azure 使用全球端点 `https://api.cognitive.microsofttranslator.com`；此版本没有实现 Azure 中国区端点选择。
@@ -26,6 +27,23 @@ OpenAI 兼容接口会在 base URL 后追加 `/chat/completions`，例如 `https
 LibreTranslate 地址会追加 `/translate`，支持填写完整翻译地址。无需密钥的自建实例可留空 API key。简体中文 `zh-CN` 映射为 LibreTranslate 的 `zh`，繁体 `zh-TW` 映射为 `zt`；Azure 分别映射为 `zh-Hans` / `zh-Hant`。语言选择页支持保存自定义代码，`/translate` 的 language 参数也直接填写服务支持的语言代码。
 
 接口参考：[Azure Translator](https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/reference/v3/translate)、[LibreTranslate](https://docs.libretranslate.com/api/operations/translate/)、[Chat Completions](https://developers.openai.com/api/reference/resources/chat)。
+
+## 1.2.0 更新
+
+- 新增 **MyMemory (free, no API key)**，直接选择即可使用，无需填写密钥。源语言默认 `en`（英语），日语改 `ja` 等。目标语言在 Translate to 设置，如 `zh-CN`。
+- MyMemory 需要明确的源语言，不能使用 `auto`；多语种频道不会自动识别每条消息的语言。支持的语言对以 MyMemory 为准。
+- 长消息按每次最多 500 UTF-8 字节分段，尽量保留空白和占位符，中文和 emoji 不会按单字节误算。每个分段都计入额度。
+- MyMemory 串行请求间隔至少 1.2 秒，遇到 HTTP 429 或额度耗尽立即停止剩余分段，冷却 60 秒。匿名服务仍可能按出口 IP 限流；免费不代表无限或保证可用。
+- 所有翻译服务增加会话内 15 分钟 / 最多 100 条译文缓存，同样的文本、语言和配置共用进行中的请求，减少重复调用；切换源语言或服务配置后不会错误复用缓存。停用插件清空缓存。
+- Google 手动、命令和自动翻译共用串行请求队列，间隔至少 1.5 秒。失败时冷却 60 秒，正确报告 HTML 验证页/403/429 等异常，不自动重试。
+- Google 的网络验证可能与 IP、IPv4/IPv6、代理、接口或浏览器会话不同有关；PC 能使用不能证明手机的同一接口一定能使用。此版本没有改变网络出口或处理人机验证。
+- 网络请求的 20 秒超时涵盖响应正文读取。
+
+MyMemory：[接口说明](https://mymemory.translated.net/doc/spec.php)、[匿名额度](https://mymemory.translated.net/doc/usagelimits.php)。Azure 的免费 F0 仍需 API key，每月 200 万字符：[官方说明](https://www.microsoft.com/en-us/translator/business/faq/)。
+
+Apple Translation 是 iOS 原生框架（自定义翻译 API 从 iOS 18 起提供）。当前 Distra 没有向 Vendetta 插件暴露该原生桥接，因此本次纯 JavaScript 插件更新未加入 Apple 选项。接入需要在 Distra 原生侧增加桥接并重新构建，且受系统版本、语言包和语言支持限制：[Apple 文档](https://developer.apple.com/documentation/translation/translating-text-within-your-app)。
+
+验证：新增 MyMemory 分段/额度错误测试、Google 缓存/排队/冷却测试，以及设置入口的构建产物启动测试。真实网络匿名 MyMemory 测试曾返回 HTTP 429，因此没有将免 Key 作为稳定性保证；实际可用性需要在手机网络上验证。
 
 ## 自动翻译的行为
 
@@ -51,7 +69,7 @@ LibreTranslate 地址会追加 `/translate`，支持填写完整翻译地址。�
 1. 将本仓库修改版发布到你自己的 GitHub Pages / HTTPS 静态服务，使用 `dist/dislate/` 中的 `manifest.json` 和 `index.js`。在 Distra 的 Vendetta 插件入口安装该目录 URL，并停用旧版 Dislate，避免重复菜单和请求。不要继续使用 Rico040 的原版安装 URL 来安装这份本地修改。
 2. 如果你自己编译 Distra，将本仓库 `plugins/dislate/` 合并到 Distra 的 `builtin-plugins/sources/Rico040__bunny-plugins/plugins/dislate/`，按 Distra 的构建流程生成内置插件后重新构建宿主。这种方式需要更新打包资源，但不需要修改宿主逻辑。
 
-已完成本地构建与模拟测试，并提供 GitHub Pages 安装地址；尚未在真实 iPhone / Distra 上验证 UI 和消息事件兼容性。还需使用你自己的 API 凭证进行服务联调。
+已发布到 GitHub Pages，并验证安装文件可以下载、脚本哈希与 manifest 一致。模拟测试及云端构建通过。尚未在真实 iPhone / Distra 上验证 UI 和消息事件兼容性，还需使用你自己的 API 凭证进行服务联调。
 
 ## 本地验证
 
