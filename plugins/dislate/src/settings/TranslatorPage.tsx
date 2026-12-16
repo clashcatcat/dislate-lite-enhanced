@@ -1,11 +1,24 @@
-import { React, ReactNative } from "@vendetta/metro/common"
+import { React, ReactNative, url } from "@vendetta/metro/common"
 import { Forms } from "@vendetta/ui/components"
 import { useProxy } from "@vendetta/storage"
 import { settings } from "../config"
 import { providers } from "../api/providers"
+import Google, { GOOGLE_CHECK_URL } from "../api/GTranslate"
+import { showToast } from "@vendetta/ui/toasts"
 const { FormRow, FormInput } = Forms
 export default () => {
     useProxy(settings)
+    const [testingGoogle, setTestingGoogle] = React.useState(false)
+    const testGoogle = async () => {
+        if (testingGoogle) return
+        setTestingGoogle(true)
+        try {
+            await Google.translate("Hello", "en", "zh-CN")
+            showToast("Google 插件连接正常；若自动翻译总开关已开启，将恢复处理新消息。")
+        } catch (error) {
+            showToast(error instanceof Error ? error.message : "Google 插件连接测试失败")
+        } finally { setTestingGoogle(false) }
+    }
     const input = (field: string, title: string, secret = false, placeholder = "") => <FormInput
         key={field} title={title} placeholder={placeholder} value={settings[field] ?? ""}
         secureTextEntry={secret} autoCapitalize="none" autoCorrect={false}
@@ -19,8 +32,22 @@ export default () => {
             {input("azure_key", "Azure API key", true)}
             {input("azure_region", "Azure region (if required)", false, "eastasia")}
         </>}
-        {settings.translator === 1 && <FormRow label="Google request protection"
-            subLabel="Requests are serialized (at least 1.5s apart). Duplicate text is cached for 15 minutes. Failures pause Google requests for 60s. Verification pages cannot be handled by this plugin." />}
+        {settings.translator === 1 && <>
+            <FormRow label={settings.google_paused ? "Google 自动翻译已暂停" : "Google 连接与验证"}
+                subLabel="遇到验证页、403 或 429 时暂停 Google 自动翻译，直到实际请求成功。冷却至少 60 秒；不会自动重复尝试。" />
+            <FormRow label="在浏览器打开 Google 验证页"
+                subLabel="使用固定示例 Hello，不发送聊天内容。请保持与 Discord 相同的网络；若出现人机验证，请手动完成后返回。浏览器会话能否用于插件，需下面的测试确认。"
+                onPress={() => {
+                    try {
+                        Promise.resolve(url.openURL(GOOGLE_CHECK_URL)).catch(() => showToast("无法打开浏览器，请检查系统链接设置。"))
+                    } catch { showToast("无法打开浏览器，请检查系统链接设置。") }
+                }} />
+            <FormRow label={testingGoogle ? "正在测试 Google…" : "测试插件连接并恢复"}
+                subLabel="直接从插件发送 Hello 测试，跳过译文缓存；成功后解除 Google 暂停状态。若仍处于 60 秒冷却，请稍后再试。"
+                disabled={testingGoogle} onPress={testGoogle} />
+            <FormRow label="请求保护"
+                subLabel="请求至少间隔 1.5 秒，相同文本缓存 15 分钟。浏览器验证后仍失败时，请选其他服务，或使用正式翻译 API。" />
+        </>}
         {settings.translator === 2 && <FormRow label="Azure has a free F0 tier"
             subLabel="The official free tier still requires an Azure account and API key. Select F0 when creating your Translator resource." />}
         {settings.translator === 5 && <>

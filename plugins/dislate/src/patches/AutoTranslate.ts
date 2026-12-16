@@ -13,6 +13,7 @@ export default function patchAutoTranslate() {
     let cooldown = 0
     const queue = new Map<string, any>()
     const eligible = (message: any) => !stopped && settings.auto_enabled
+        && !(settings.translator === 1 && settings.google_paused)
         && message.channel_id === SelectedChannelStore?.getChannelId?.()
         && message.author?.id !== UserStore?.getCurrentUser?.()?.id
         && message.type === 0 && typeof message.content === "string" && message.content.length <= 4000

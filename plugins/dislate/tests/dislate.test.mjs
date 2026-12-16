@@ -10,6 +10,8 @@ async function runtime({ requestTimeout = 20000 } = {}) {
     const settings = { translator: 2, azure_key: "test-key", target_lang: "zh-CN", auto_enabled: false }
     const calls = [], updates = [], toasts = []
     let selected = "channel"
+    let clockOffset = 0
+    class Clock extends Date { static now() { return Date.now() + clockOffset } }
     let fetchImpl = async () => ({ ok: true, json: async () => [{ translations: [{ text: "你好" }] }] })
     const stores = {
         MessageStore: { getMessage: (channel, id) => messages.get(`${channel}:${id}`) },
@@ -34,7 +36,7 @@ async function runtime({ requestTimeout = 20000 } = {}) {
             export const showToast = text => globalThis.mocks.toasts.push(text);
         ` }))
     } }] })
-    const context = { module: { exports: {} }, mocks: { settings, stores, dispatcher, toasts },
+    const context = { Date: Clock, module: { exports: {} }, mocks: { settings, stores, dispatcher, toasts },
         fetch: async (url, options) => { calls.push({ at: Date.now(), url, options, body: options?.body && JSON.parse(options.body) }); return fetchImpl(url, options) },
         setTimeout: (fn, ms, ...args) => setTimeout(fn, ms === 20000 ? requestTimeout : ms, ...args), clearTimeout, AbortController, URLSearchParams }
     vm.runInNewContext(bundle.outputFiles[0].text, context)
@@ -44,7 +46,7 @@ async function runtime({ requestTimeout = 20000 } = {}) {
         return message
     }
     return { api: context.module.exports, calls, updates, settings, messages, toasts, listeners, add,
-        fetch: fn => { fetchImpl = fn }, select: channel => { selected = channel } }
+        fetch: fn => { fetchImpl = fn }, select: channel => { selected = channel }, advance: ms => { clockOffset += ms } }
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -229,6 +231,7 @@ test("Google rate limits and verification responses trigger cooldown without ret
         await assert.rejects(r.api.translateText("hello"), /Paused for 60s/)
         await assert.rejects(r.api.translateText("another text"), /cooling down/)
         assert.equal(r.calls.length, 1)
+        assert.equal(r.settings.google_paused, true)
     }
 })
 
@@ -237,4 +240,29 @@ test("request timeout also covers a stalled response body", async () => {
     const r = await runtime({ requestTimeout: 25 })
     r.fetch(async () => ({ ok: true, json: () => new Promise(() => {}) }))
     await assert.rejects(r.api.fetchJson("https://example.com/stalled"), /timed out/)
+})
+
+
+test("blocked Google auto translation stays paused until a real plugin test succeeds", async () => {
+    const r = await runtime()
+    Object.assign(r.settings, { translator: 1, auto_enabled: true })
+    r.fetch(async () => ({ ok: false, status: 429 }))
+    const stop = r.api.auto()
+    const emit = message => r.listeners.get("MESSAGE_CREATE")?.({ message })
+    emit(r.add("blocked"))
+    await wait(180)
+    assert.equal(r.settings.google_paused, true)
+    r.advance(61000)
+    emit(r.add("still-paused", { content: "A later message" }))
+    await wait(180)
+    assert.equal(r.calls.length, 1, "Incoming messages must not retry a blocked Google endpoint")
+    r.fetch(async () => ({ ok: true, json: async () => ({ sentences: [{ trans: "你好" }] }) }))
+    await r.api.GTranslate.translate("Hello", "en", "zh-CN")
+    assert.equal(r.settings.google_paused, false)
+    emit(r.add("resumed", { content: "A new message" }))
+    await wait(1700)
+    assert.equal(r.calls.length, 3)
+    assert.match(r.messages.get("channel:resumed").content, /你好/)
+    stop()
+    r.api.clearTranslations()
 })

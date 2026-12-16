@@ -17,6 +17,7 @@ test("built plugin starts, exposes and renders settings, and cleans up", async (
     const manifest = JSON.parse(await readFile('dist/dislate/manifest.json', 'utf8'))
     const listeners = new Map()
     const navigation = []
+    const openedURLs = []
     let patches = 0, commands = 0
     const Row = () => {}; Row.Icon = () => {}; Row.Arrow = () => {}
     const React = {
@@ -31,7 +32,7 @@ test("built plugin starts, exposes and renders settings, and cleans up", async (
             findByStoreName: () => ({ getMessage() {}, getChannel() {}, getCurrentUser() { return { id: 'me' } }, getChannelId() { return 'channel' } }),
             common: { React, ReactNative: { ScrollView: 'ScrollView', Text: 'Text', Image: 'Image' },
                 stylesheet: { createThemedStyleSheet: styles => styles }, constants: { Fonts: { PRIMARY_BOLD: 'bold' } },
-                NavigationNative: { useNavigation: () => ({ push: (route, page) => navigation.push(page) }) }, url: { openURL() {} },
+                NavigationNative: { useNavigation: () => ({ push: (route, page) => navigation.push(page) }) }, url: { openURL: target => openedURLs.push(target) },
                 FluxDispatcher: { dispatch() {}, subscribe: (type, fn) => listeners.set(type, fn), unsubscribe: type => listeners.delete(type) }
             }
         },
@@ -69,6 +70,15 @@ test("built plugin starts, exposes and renders settings, and cleans up", async (
     const providerPage = navigation.at(-1).render()
     assert.match(JSON.stringify(providerPage), /MyMemory source language/)
     assert.match(JSON.stringify(providerPage), /Free, no API key required/)
+    vendetta.plugin.storage.translator = 1
+    vendetta.plugin.storage.google_paused = true
+    const googlePage = navigation.at(-1).render()
+    assert.ok(findLabel(googlePage, 'Google 自动翻译已暂停'))
+    assert.ok(findLabel(googlePage, '测试插件连接并恢复'))
+    findLabel(googlePage, '在浏览器打开 Google 验证页').props.onPress()
+    assert.equal(openedURLs.length, 1)
+    assert.equal(new URL(openedURLs[0]).searchParams.get('q'), 'Hello')
+    assert.ok(findLabel(plugin.settings(), 'Google 自动翻译已暂停'))
     plugin.onUnload()
     assert.equal(patches, 0)
     assert.equal(commands, 0)

@@ -31,7 +31,7 @@ export default () => {
 
     return (
         <ScrollView>
-            <Text style={styles.subheaderText}>Dislate Enhanced · 1.2.0</Text>
+            <Text style={styles.subheaderText}>Dislate Enhanced · 1.2.1</Text>
             <FormSwitchRow
                 label="Auto translate new messages"
                 subLabel="Sends new messages in the current channel to your selected service. Skips your own messages. May incur API charges. Does not translate history."
@@ -48,6 +48,10 @@ export default () => {
                 }}
             />
 
+            {settings.translator === 1 && settings.google_paused && <FormRow
+                label="Google 自动翻译已暂停"
+                subLabel="打开 Translator，完成浏览器验证后测试插件连接；测试成功会解除暂停。"
+            />}
             <FormRow
                 label={"Translate to"}
                 subLabel={settings.target_lang?.toLowerCase()}
