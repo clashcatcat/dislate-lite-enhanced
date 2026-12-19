@@ -1,17 +1,29 @@
-# Dislate Enhanced 1.4.0
+# Dislate Enhanced 1.5.0
 
 安装 URL：**https://clashcatcat.github.io/dislate-lite-enhanced/dislate/**
 
 基于 [Rico040/bunny-plugins](https://github.com/Rico040/bunny-plugins)，保留原作者署名与 CC0-1.0 许可。先停用内置 Dislate Lite，再安装/更新此修改版，关闭并重新开启插件。正确名称为 **Dislate Enhanced**；旧的同名 Lite 会被 Distra 拦截。
 
-## 本次修复
+## 1.5.0：Google 校验和翻译共用 WebView
+
+Google 不再调用 React Native fetch。手动翻译、自动翻译和连接测试都通过 `google.translate` 原生接口，在一个常驻 WKWebView 中导航到 Google 翻译接口；App 内校验窗口展示的就是这个实例。关闭窗口不会销毁实例、网站数据或导航代理。
+
+需要配套 **Distra 0.1.4-viewport.3** dylib。旧宿主会明确提示更新，不会静默退回 fetch。其他翻译服务沿用原有接口。
+
+流程：Translator → Google →“在 App 内打开 Google 手动验证”→ 手动完成校验 →“完成后返回”→“测试插件连接并恢复”。有校验页时保留原页面；没有校验页时打开 Hello 示例。只有同会话真实返回有效译文才解除暂停，关闭窗口本身不会被当成验证成功。外部浏览器入口仅用于对照，不参与该会话。
+
+验证码始终由用户手动完成，不自动填写或破解，不导出 Cookie，不复制验证码令牌到 fetch，不修改 User-Agent 或轮换网络出口。仍需尊重 Google 的再次校验、服务限制及 Retry-After。Apple 本机翻译保持移除，Safari 云端接口仍未接通。
+
+原生请求串行、至少间隔 1.5 秒；超时 20 秒，队列有上限；遇到校验时停止自动请求。停用插件会取消排队和未完成请求，但不会清除验证网页的会话。Google 译文仍按原缓存策略去重。
+
+## 保留的自动翻译修复
 
 - 移除 Apple 本机翻译与语言包准备界面；原 Apple 配置迁移为免 Key 的 MyMemory。不会替用户删除系统已下载语言包。
 - 增加“自动翻译状态与完整错误”，可完整阅读并复制诊断，不再依赖容易被截断的短提示。
 - 配置/宿主问题明确暂停，暂时网络故障有限重试，单条输入错误跳过，其他可见消息继续处理。
 - 修复旧服务错误误暂停新服务、没有新消息事件时队列无法恢复、并发手动翻译导致自动消息被误标记为已处理的问题。
 - 原文与译文相同时不再重复追加一份原文。
-- 新宿主提供 App 内 Google 手动网页，但没有将网页验证会话交给 fetch 的桥接，也不会把关闭网页当作验证成功。
+- Google 的网页校验与翻译请求已合并到同一 WebView，不再需要向 fetch 复制会话。
 
 ## 自动翻译怎么用
 
@@ -60,11 +72,11 @@ Google 手动、命令和自动请求共用至少 1.5 秒间隔；重复文本�
 
 ## App 内 Google 手动验证
 
-需要新版宿主 `0.1.4-viewport.2`，仅更新 URL 插件不能增加原生 WebView。
+需要新版宿主 `0.1.4-viewport.3`。仅更新 URL 插件不能新增该接口。
 
-在 Translator → Google Translate 点击“在 App 内打开 Google 手动验证”。页面仅打开固定 `Hello` 示例，不包含聊天正文；由你手动完成页面交互，点“返回测试”后再点击“测试插件连接并恢复”。保留外部浏览器入口供对照。
+App 内的校验页、Google 翻译和连接测试共用同一 WKWebView 及网站数据。验证码由你手动完成，原生层不读取验证码令牌；它只读取 Google 翻译接口返回的 JSON 文档。请求文本会提交给 Google；已有校验页会保留，不会被示例页覆盖。
 
-**WKWebView 与现有 fetch 会话仍可能不同。** 当前没有 Cookie 导出或验证码凭据桥接，因此页面校验成功不保证匿名接口恢复；只有实际插件请求成功才解除 Google 暂停。不能保证此方案绕过或解除 Google 的 IP 限制。
+返回后点击同会话连接测试。真实译文返回后恢复；如果 Google 仍要求验证或等待，会保留实际错误，不会假报成功。外部 Safari 的会话与本实例无关。
 
 ## Safari 在线翻译调查
 

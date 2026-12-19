@@ -9,7 +9,7 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
     const listeners = new Map()
     const settings = { translator: 2, azure_key: "test-key", target_lang: "zh-CN", auto_enabled: false, auto_mode: "new" }
     Object.assign(settings, initialSettings)
-    const calls = [], updates = [], toasts = []
+    const calls = [], updates = [], toasts = [], nativeCalls = []
     let nativeImpl = async () => { throw Error("native bridge unavailable") }
     let selected = "channel"
     let clockOffset = 0
@@ -52,7 +52,7 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
         for (const [handle, timer] of due) { clearTimer(handle); timer.fn() }
         await new Promise(resolve => setTimeout(resolve, 0))
     }
-    const context = { distra: { native: { call: (...args) => nativeImpl(...args) } }, Date: Clock, module: { exports: {} }, mocks: { settings, stores, dispatcher, toasts },
+    const context = { distra: { native: { call: (...args) => { nativeCalls.push({ method: args[0], options: args[1], at: Date.now() }); return nativeImpl(...args) } } }, Date: Clock, module: { exports: {} }, mocks: { settings, stores, dispatcher, toasts },
         fetch: async (url, options) => { calls.push({ at: Date.now(), url, options, body: options?.body && JSON.parse(options.body) }); return fetchImpl(url, options) },
         setTimeout: setTimer, clearTimeout: clearTimer, AbortController, URLSearchParams }
     vm.runInNewContext(bundle.outputFiles[0].text, context)
@@ -61,7 +61,7 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
         messages.set(`${message.channel_id}:${id}`, message)
         return message
     }
-    return { api: context.module.exports, calls, updates, settings, messages, toasts, listeners, add,
+    return { api: context.module.exports, calls, nativeCalls, updates, settings, messages, toasts, listeners, add,
         fetch: fn => { fetchImpl = fn }, select: channel => { selected = channel }, advance: ms => { clockOffset += ms }, native: fn => { nativeImpl = fn }, tick }
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -224,33 +224,67 @@ test("cache keys respect source language, target and provider configuration", as
     assert.equal(r.calls.length, 3)
 })
 
-test("Google merges duplicates, caches results and serializes distinct requests", async () => {
+test("Google sends only shared-WebView native calls, merges duplicates and serializes requests", async () => {
     const r = await runtime()
     r.settings.translator = 1
-    r.fetch(async () => ({ ok: true, json: async () => ({ src: "en", sentences: [{ trans: "你好" }] }) }))
-    const first = r.api.translateText("hello google")
-    const duplicate = r.api.translateText("hello google")
-    assert.equal(await first, "你好")
-    assert.equal(await duplicate, "你好")
-    await r.api.translateText("hello google")
-    assert.equal(r.calls.length, 1)
-    await r.api.translateText("different text")
-    assert.equal(r.calls.length, 2)
-    assert.ok(r.calls[1].at - r.calls[0].at >= 1400)
+    r.native(async method => {
+        assert.equal(method, 'google.translate')
+        return { ok: true, text: '你好', source_lang: 'en', transport: 'shared-webview' }
+    })
+    const first = r.api.translateText('hello google')
+    const duplicate = r.api.translateText('hello google')
+    assert.equal(await first, '你好')
+    assert.equal(await duplicate, '你好')
+    await r.api.translateText('hello google')
+    assert.equal(r.nativeCalls.length, 1)
+    await r.api.translateText('different text')
+    assert.equal(r.nativeCalls.length, 2)
+    assert.ok(r.nativeCalls[1].at - r.nativeCalls[0].at >= 1400)
+    assert.equal(r.calls.length, 0, 'Google must never fall back to fetch')
+    assert.equal(r.nativeCalls[0].options.probe, false)
 })
 
-test("Google rate limits and verification responses trigger cooldown without retries", async () => {
-    for (const invalidJSON of [false, true]) {
-        const r = await runtime()
-        r.settings.translator = 1
-        r.fetch(async () => invalidJSON
-            ? { ok: true, json: async () => { throw Error("HTML verification page") } }
-            : { ok: false, status: 429 })
-        await assert.rejects(r.api.translateText("hello"), /已暂停/)
-        await assert.rejects(r.api.translateText("another text"), /冷却期/)
-        assert.equal(r.calls.length, 1)
-        assert.equal(r.settings.google_paused, true)
-    }
+test("Google verification pauses ordinary native requests, while a user test probes the same transport", async () => {
+    const r = await runtime()
+    r.settings.translator = 1
+    r.native(async () => ({ ok: false, kind: 'blocked', message: '需要手动校验', retryAfterMs: 0 }))
+    await assert.rejects(r.api.translateText('hello'), /手动校验/)
+    await assert.rejects(r.api.translateText('another text'), /已暂停/)
+    assert.equal(r.nativeCalls.length, 1)
+    assert.equal(r.settings.google_paused, true)
+    r.advance(2000)
+    r.native(async (method, options) => {
+        assert.equal(method, 'google.translate')
+        assert.equal(options.probe, true)
+        assert.equal(options.text, 'Hello')
+        return { ok: true, text: '你好', transport: 'shared-webview' }
+    })
+    await r.api.GTranslate.testConnection()
+    assert.equal(r.settings.google_paused, false)
+    assert.equal(r.nativeCalls.length, 2)
+    assert.equal(r.calls.length, 0)
+})
+
+test("Google refuses an old native host and a non-WebView response instead of silently using fetch", async () => {
+    const r = await runtime()
+    r.settings.translator = 1
+    r.native(async () => { throw Error('Unknown method google.translate') })
+    await assert.rejects(r.api.translateText('old host'), /viewport.3/)
+    assert.equal(r.calls.length, 0)
+    r.advance(2000)
+    r.native(async () => ({ ok: true, text: 'wrong transport', transport: 'fetch' }))
+    await assert.rejects(r.api.GTranslate.testConnection(), /共享 WebView/)
+    assert.equal(r.calls.length, 0)
+})
+
+test("Google native rate limits retain Retry-After and do not report verification success", async () => {
+    const r = await runtime()
+    r.settings.translator = 1
+    r.settings.google_paused = true
+    r.native(async () => ({ ok: false, kind: 'rate', message: '仍需等待', retryAfterMs: 90000 }))
+    await assert.rejects(r.api.GTranslate.testConnection(), error => error.kind === 'rate' && error.retryAfterMs === 90000)
+    assert.equal(r.settings.google_paused, true)
+    assert.equal(r.calls.length, 0)
 })
 
 
@@ -264,7 +298,7 @@ test("request timeout also covers a stalled response body", async () => {
 test("blocked Google auto translation stays paused until a real plugin test succeeds", async () => {
     const r = await runtime()
     Object.assign(r.settings, { translator: 1, auto_enabled: true })
-    r.fetch(async () => ({ ok: false, status: 429 }))
+    r.native(async () => ({ ok: false, kind: 'blocked', message: '需要手动校验' }))
     const stop = r.api.auto()
     const emit = message => r.listeners.get("MESSAGE_CREATE")?.({ message })
     emit(r.add("blocked"))
@@ -273,13 +307,14 @@ test("blocked Google auto translation stays paused until a real plugin test succ
     r.advance(61000)
     emit(r.add("still-paused", { content: "A later message" }))
     await wait(180)
-    assert.equal(r.calls.length, 1, "Incoming messages must not retry a blocked Google endpoint")
-    r.fetch(async () => ({ ok: true, json: async () => ({ sentences: [{ trans: "你好" }] }) }))
-    await r.api.GTranslate.translate("Hello", "en", "zh-CN")
+    assert.equal(r.nativeCalls.filter(call => call.method === "google.translate").length, 1, "Incoming messages must not retry a blocked Google endpoint")
+    r.native(async () => ({ ok: true, text: '你好', transport: 'shared-webview' }))
+    await r.api.GTranslate.testConnection()
     assert.equal(r.settings.google_paused, false)
     emit(r.add("resumed", { content: "A new message" }))
     await wait(1700)
-    assert.equal(r.calls.length, 3)
+    assert.equal(r.nativeCalls.filter(call => call.method === "google.translate").length, 3)
+    assert.equal(r.calls.length, 0)
     assert.match(r.messages.get("channel:resumed").content, /你好/)
     stop()
     r.api.clearTranslations()
@@ -462,4 +497,27 @@ test("an error from the previous service cannot pause the newly selected service
     assert.equal(r.toasts.length, 0)
     assert.notEqual(r.settings.auto_status, "paused")
     stop(); r.api.clearTranslations()
+})
+
+test("stopping Google cancels queued jobs without destroying or exporting its native session", async () => {
+    const r = await runtime()
+    let finish
+    r.native(async method => {
+        if (method === 'google.translate') return new Promise(resolve => { finish = resolve })
+        if (method === 'google.cancelRequests') {
+            finish({ ok: false, kind: 'message', message: 'Google 请求已取消。' })
+            return { cancelled: true }
+        }
+        throw Error('Unexpected native method')
+    })
+    const first = r.api.GTranslate.translate('first', 'en', 'zh-CN')
+    const second = r.api.GTranslate.translate('second', 'en', 'zh-CN')
+    const firstRejected = assert.rejects(first, /取消/)
+    const secondRejected = assert.rejects(second, /取消/)
+    await wait(0)
+    r.api.GTranslate.stop()
+    await Promise.all([firstRejected, secondRejected])
+    assert.equal(r.nativeCalls.filter(call => call.method === 'google.translate').length, 1)
+    assert.equal(r.nativeCalls.filter(call => call.method === 'google.cancelRequests').length, 1)
+    assert.equal(r.calls.length, 0)
 })

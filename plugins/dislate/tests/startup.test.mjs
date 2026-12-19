@@ -76,7 +76,7 @@ test("built plugin starts, exposes and renders settings, and cleans up", async (
     const googlePage = navigation.at(-1).render()
     assert.ok(findLabel(googlePage, 'Google 自动翻译已暂停'))
     assert.ok(findLabel(googlePage, '测试插件连接并恢复'))
-    findLabel(googlePage, '在浏览器打开 Google 验证页').props.onPress()
+    findLabel(googlePage, '在外部浏览器查看（仅用于对照）').props.onPress()
     assert.equal(openedURLs.length, 1)
     assert.equal(new URL(openedURLs[0]).searchParams.get('q'), 'Hello')
     assert.ok(findLabel(plugin.settings(), 'Google 自动翻译已暂停'))

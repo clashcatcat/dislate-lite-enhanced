@@ -35,7 +35,7 @@ export default () => {
 
     return (
         <ScrollView>
-            <Text style={styles.subheaderText}>Dislate Enhanced · 1.4.0</Text>
+            <Text style={styles.subheaderText}>Dislate Enhanced · 1.5.0</Text>
             <FormRow label="自动翻译状态与完整错误" subLabel={autoStatusLabel()}
                 onPress={() => navigation.push("VendettaCustomPage", { title: "自动翻译诊断", render: AutoStatus })} />
             <FormSwitchRow
@@ -68,7 +68,7 @@ export default () => {
 
             {settings.translator === 1 && settings.google_paused && <FormRow
                 label="Google 自动翻译已暂停"
-                subLabel="打开 Translator，完成浏览器验证后测试插件连接；测试成功会解除暂停。"
+                subLabel="打开 Translator，在 App 内完成同会话验证并测试连接；测试成功后解除暂停。"
             />}
             <FormRow
                 label={"Translate to"}
