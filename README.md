@@ -1,4 +1,10 @@
-# Dislate Enhanced 1.5.1
+# Dislate Enhanced 1.5.2
+
+新增 **Google (Unbound-compatible, no API key)**：参考 Unbound 提交 `7ffd3ce7c822d355c949a707b4bf49d778df6879` 的 Translate 请求方式，独立实现 `clients5.google.com/translate_a/t` GET 和响应解析。无需 API Key 或新的 Google 原生接口；已有“可见消息”模式仍要求配套的 Distra 宿主。Unbound 客户端不能直接使用 Distra 的可见消息接口。
+
+在 Translator 中手动选择新选项；旧 Google WebView 设置仍保留。新选项共用原有译文缓存、消息保护、可见范围和有限重试，不受旧 `google_paused` 状态影响。默认不在不同服务间自动发送消息。本地模拟测试不代表 iPhone 实网连通性已验证。
+
+Unbound 的 Discord 登录方式是登录 `translate.unbound.rip` 第三方翻译服务，涉及 OAuth 授权及服务访问/刷新令牌，并非 Discord 提供翻译。该认证方式尚未迁移；不复制 Discord 登录令牌或 Unbound 已有会话。MyMemory 保留已实现的固定源语言、分段和额度保护。
 
 安装 URL：**https://clashcatcat.github.io/dislate-lite-enhanced/dislate/**
 
