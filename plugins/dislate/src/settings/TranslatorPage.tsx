@@ -42,9 +42,11 @@ export default () => {
         onChange={(value: string) => settings[field] = value}
     />
     return <ReactNative.ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
-        {providers.map((name, index) => <FormRow key={name} label={name}
+        {providers.map((name, index) => index === 6 ? null : <FormRow key={name} label={name}
             subLabel={settings.translator === index ? "Selected" : undefined}
             onPress={() => { settings.translator = index }} />)}
+        {settings.translator === 7 && <FormRow label="Google：参考 Unbound 的请求方式"
+            subLabel="免 Key，自动识别源语言。直接请求 clients5.google.com 的 translate_a/t；不需要 Google WebView 或新 dylib。支持现有可见消息自动翻译，仍可能遇到服务限流。" />}
         {settings.translator === 2 && <>
             {input("azure_key", "Azure API key", true)}
             {input("azure_region", "Azure region (if required)", false, "eastasia")}

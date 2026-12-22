@@ -66,6 +66,29 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+test("Unbound-compatible Google uses fetch, encodes text and restores Discord tokens", async () => {
+    const r = await runtime({ initialSettings: { translator: 7, google_paused: true } })
+    r.fetch(async () => ({ ok: true, json: async () => [["你好 [[0]] &?😀", "en"]] }))
+    assert.equal(await r.api.translateText("Hello <@123> &?😀"), "你好 <@123> &?😀")
+    const call = r.calls[0]
+    assert.match(call.url, /^https:\/\/clients5\.google\.com\/translate_a\/t\?client=dict-chrome-ex&sl=auto&tl=zh-CN&q=/)
+    assert.equal(decodeURIComponent(call.url.split("&q=")[1]), "Hello [[0]] &?😀")
+    assert.equal(call.options.method, undefined)
+    assert.equal(call.options.body, undefined)
+    assert.equal(r.nativeCalls.length, 0, "Google WebView pause must not block the independent provider")
+    await r.api.translateText("Hello <@123> &?😀")
+    assert.equal(r.calls.length, 1, "Identical requests reuse the existing translation cache")
+})
+
+test("Unbound-compatible Google rejects non-translation JSON and propagates rate limits", async () => {
+    const r = await runtime({ initialSettings: { translator: 7 } })
+    r.fetch(async () => ({ ok: true, json: async () => ({ error: "refused" }) }))
+    await assert.rejects(r.api.translateText("Hello"), /有效译文/)
+    r.advance(2000)
+    r.fetch(async () => ({ ok: false, status: 429, headers: { get: () => "120" } }))
+    await assert.rejects(r.api.translateText("Hello again"), error => error.kind === "rate" && error.retryAfterMs === 120000)
+})
+
 test("translation providers and message lifecycle", async t => {
     const r = await runtime()
     await t.test("Azure request authenticates and maps simplified Chinese", async () => {
@@ -373,7 +396,8 @@ test("removed Apple selection migrates to keyless MyMemory and an old host pause
     const r = await runtime({ initialSettings: { translator: 6, apple_source: "en" } })
     assert.equal(r.settings.translator, 5)
     assert.equal(r.settings.apple_source, undefined)
-    assert.equal(r.api.providers.length, 6)
+    assert.equal(r.api.providers.length, 8)
+    assert.match(r.api.providers[7], /Unbound-compatible/)
     Object.assign(r.settings, { auto_enabled: true, auto_mode: "visible" })
     r.native(async () => { throw Error("Unknown method chat.visibleMessages") })
     r.add("offscreen")

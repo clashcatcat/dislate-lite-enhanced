@@ -35,7 +35,7 @@ export default () => {
 
     return (
         <ScrollView>
-            <Text style={styles.subheaderText}>Dislate Enhanced · 1.5.1</Text>
+            <Text style={styles.subheaderText}>Dislate Enhanced · 1.5.2</Text>
             <FormRow label="自动翻译状态与完整错误" subLabel={autoStatusLabel()}
                 onPress={() => navigation.push("VendettaCustomPage", { title: "自动翻译诊断", render: AutoStatus })} />
             <FormSwitchRow
