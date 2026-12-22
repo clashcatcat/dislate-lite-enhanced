@@ -3,7 +3,7 @@ import { translateMyMemory } from "./MyMemory"
 import { translateGoogleWeb } from "./GoogleWeb"
 import type { Settings } from "../config"
 // Slot 6 is reserved for the removed Apple provider so existing settings keep migrating.
-export const providers = ["DeepL (public DeepLX)", "Google Translate (shared WebView)", "Microsoft Translator (Azure)", "LibreTranslate", "OpenAI-compatible", "MyMemory (free, no API key)", "Apple (removed)", "Google (Unbound-compatible, no API key)"]
+export const providers = ["DeepL (public DeepLX)", "Google (removed)", "Microsoft Translator (Azure)", "LibreTranslate", "OpenAI-compatible", "MyMemory (free, no API key)", "Apple (removed)", "Google Translate (free, no API key)"]
 export async function fetchJson(url: string, options: RequestInit = {}): Promise<any> {
     let timer: ReturnType<typeof setTimeout>
     const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined
@@ -31,7 +31,7 @@ function endpoint(value: string, suffix: string) {
     if (!base || !/^https:\/\/[^\s]+$/i.test(base)) throw Error("Set a valid HTTPS service URL in Dislate settings")
     return base.endsWith(suffix) ? base : `${base}${suffix}`
 }
-export async function translateWithProvider(text: string, target: string, config: Settings): Promise<string> {
+export async function translateWithProvider(text: string, target: string, config: Settings, onSource?: (source: string) => void): Promise<string> {
     let result: unknown
     switch (config.translator) {
         case 2: {
@@ -40,6 +40,7 @@ export async function translateWithProvider(text: string, target: string, config
             const data = await request(`https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to=${encodeURIComponent(lang)}`, [{ Text: text }], {
                 "Ocp-Apim-Subscription-Key": config.azure_key.trim(), ...(config.azure_region?.trim() ? { "Ocp-Apim-Subscription-Region": config.azure_region.trim() } : {}) })
             result = data?.[0]?.translations?.[0]?.text
+            if (typeof data?.[0]?.detectedLanguage?.language === "string") onSource?.(data[0].detectedLanguage.language)
             break
         }
         case 3: {
@@ -58,10 +59,10 @@ export async function translateWithProvider(text: string, target: string, config
             break
         }
         case 5:
-            result = await translateMyMemory(text, target, config.mymemory_source?.trim() || "en", fetchJson)
+            result = await translateMyMemory(text, target, config.mymemory_source?.trim() || "en", fetchJson, onSource)
             break
         case 7:
-            result = await translateGoogleWeb(text, target, fetchJson)
+            result = await translateGoogleWeb(text, target, fetchJson, onSource)
             break
         default: throw Error("Unknown translation provider")
     }

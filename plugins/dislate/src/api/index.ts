@@ -1,11 +1,14 @@
 import DeepL from "./DeepL"
-import GTranslate from "./GTranslate"
 import { settings } from "../config"
 import { translateWithProvider } from "./providers"
-export { DeepL, GTranslate }
-const cache = new Map<string, { expires: number, promise: Promise<string> }>()
+export { DeepL }
+export interface TranslationResult { text: string; source: string; target: string }
+const cache = new Map<string, { expires: number, promise: Promise<TranslationResult> }>()
 export function clearTranslationCache() { cache.clear() }
 export function translateText(text: string, target = settings.target_lang): Promise<string> {
+    return translateTextResult(text, target).then(result => result.text)
+}
+export function translateTextResult(text: string, target = settings.target_lang): Promise<TranslationResult> {
     const config = { ...settings }
     const key = JSON.stringify([config.translator, target, config.mymemory_source, config.azure_key, config.azure_region,
         config.libre_url, config.libre_key, config.ai_url, config.ai_key, config.ai_model, text])
@@ -26,10 +29,12 @@ async function translateUncached(text: string, target: string, config: typeof se
         return `[[${placeholders.length - 1}]]`
     })
     let result: string
-    if (config.translator === 0 || config.translator === 1) {
-        const provider = config.translator === 0 ? DeepL : GTranslate
-        result = (await provider.translate(protectedText, undefined, target)).text
-    } else result = await translateWithProvider(protectedText, target, config)
+    let source = config.translator === 5 ? config.mymemory_source || "en" : "auto"
+    if (config.translator === 0) {
+        result = (await DeepL.translate(protectedText, undefined, target)).text
+    } else result = await translateWithProvider(protectedText, target, config, detected => {
+        if (/^[a-z]{2,3}(-[a-z]{2,8})?$/i.test(detected)) source = detected
+    })
     if (typeof result !== "string" || !result.trim()) throw Error("Translation service returned no text")
-    return result.replace(/\[\[\s*(\d+)\s*\]\]/g, (token, index) => placeholders[Number(index)] ?? token).trim()
+    return { text: result.replace(/\[\[\s*(\d+)\s*\]\]/g, (token, index) => placeholders[Number(index)] ?? token).trim(), source, target }
 }

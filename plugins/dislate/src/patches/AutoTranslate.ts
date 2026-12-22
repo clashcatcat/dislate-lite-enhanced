@@ -35,13 +35,6 @@ export default function patchAutoTranslate() {
             clearTimeout(drainTimer)
             setAutoStatus(settings.auto_enabled ? "idle" : "off")
         }
-        if (settings.translator === 1 && settings.google_paused) {
-            paused = true; pauseKind = "blocked"
-            setAutoStatus("paused", 0, "Google 返回验证或限制响应。请在 Translator 中手动验证并测试插件连接，或选择其他服务。")
-        } else if (paused && pauseKind === "blocked") {
-            paused = false; pauseKind = ""; failures = 0; retryAt = 0
-            setAutoStatus("idle")
-        }
     }
     const eligible = (message: any) => Boolean(message) && !stopped && !paused && settings.auto_enabled
         && message.channel_id === channel()
@@ -72,7 +65,7 @@ export default function patchAutoTranslate() {
         const fingerprint = `${failure.kind}:${failure.detail}`
         if (notified !== fingerprint) {
             notified = fingerprint
-            showToast("自动翻译遇到问题，请在插件设置查看完整原因")
+            showToast("自动翻译遇到问题，请在插件设置查看自动翻译状态")
         }
         if (failure.kind === "message" && message) {
             skipped.set(keyOf(message), stamp(message))
@@ -84,7 +77,7 @@ export default function patchAutoTranslate() {
             paused = true; pauseKind = failure.kind; queue.clear(); retryAt = 0
             setAutoStatus("paused", 0, failure.kind === "bridge" ? "宿主接口不可用。请查看完整错误并检查或更新 Distra dylib，然后点击重新检查并恢复。"
                 : failure.kind === "quota" ? "翻译服务额度已用完。请等待额度恢复或选择其他服务。"
-                : failure.kind === "blocked" ? "Google 验证或限制需要手动处理；详情见 Translator。"
+                : failure.kind === "blocked" ? "当前服务拒绝请求，请稍后重试或选择其他服务。"
                 : "翻译服务配置有误。修改配置后会自动重新检查，也可以点击重新检查并恢复。")
             return
         }

@@ -12,7 +12,6 @@ export interface Settings {
     ai_key?: string
     ai_model?: string
     mymemory_source?: string
-    google_paused?: boolean
     auto_mode?: "visible" | "new"
     auto_status?: string
     auto_retry_at?: number
@@ -24,11 +23,13 @@ export interface Settings {
 }
 export const settings: Settings = storage
 settings.target_lang ??= "en"
-settings.translator ??= 1
+settings.translator ??= 7
 settings.immersive_enabled ??= true
 settings.auto_enabled ??= false
 settings.mymemory_source ??= "en"
-settings.google_paused ??= false
+// Both existing Google selections now use the working fetch provider.
+if (settings.translator === 1) settings.translator = 7
+delete (storage as any).google_paused
 settings.auto_mode ??= "visible"
 // Migrate the removed Apple provider without leaving an invalid provider selected.
 if (settings.translator === 6) {

@@ -66,6 +66,26 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+test("old Google settings migrate and cached source language renders Unbound-style flags", async () => {
+    const r = await runtime({ initialSettings: { translator: 1, google_paused: true, immersive_enabled: true } })
+    assert.equal(r.settings.translator, 7)
+    assert.equal(r.settings.google_paused, undefined)
+    r.fetch(async () => ({ ok: true, json: async () => [["你好\n世界", "en"]] }))
+    assert.equal(await r.api.translateText("Hello"), "你好\n世界")
+    await r.api.translateMessage(r.add("flags"))
+    assert.equal(r.messages.get("channel:flags").content, "Hello\n-# *你好*\n-# *世界* (🇬🇧 → 🇨🇳)")
+    assert.equal(r.calls.length, 1, "Cached translation retains its detected language")
+    assert.equal(r.nativeCalls.length, 0)
+    r.api.revertMessage(r.messages.get("channel:flags"))
+    assert.equal(r.messages.get("channel:flags").content, "Hello")
+})
+
+test("MyMemory quota warning in a successful HTTP response is never shown as translation", async () => {
+    const r = await runtime({ initialSettings: { translator: 5 } })
+    r.fetch(async () => ({ ok: true, json: async () => ({ responseStatus: 200, responseData: { translatedText: "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS" } }) }))
+    await assert.rejects(r.api.translateText("Hello"), error => error.kind === "quota")
+})
+
 test("Unbound-compatible Google uses fetch, encodes text and restores Discord tokens", async () => {
     const r = await runtime({ initialSettings: { translator: 7, google_paused: true } })
     r.fetch(async () => ({ ok: true, json: async () => [["你好 [[0]] &?😀", "en"]] }))
@@ -127,7 +147,7 @@ test("translation providers and message lifecycle", async t => {
         r.fetch(async () => ({ ok: true, json: async () => [{ translations: [{ text: "你好" }] }] }))
         const message = r.add("manual")
         await r.api.translateMessage(message)
-        assert.equal(r.messages.get("channel:manual").content, "Hello\n你好 `[zh-cn]`")
+        assert.equal(r.messages.get("channel:manual").content, "Hello\n-# *你好* (🌐 → 🇨🇳)")
         const before = r.calls.length
         r.api.revertMessage(r.messages.get("channel:manual"))
         assert.equal(r.messages.get("channel:manual").content, "Hello")
@@ -176,7 +196,7 @@ test("automatic translation filters, queue, cooldown and teardown", async () => 
     emit(valid); emit(valid)
     await wait(180)
     assert.equal(r.calls.length, 1)
-    assert.equal(r.messages.get("channel:valid").content, "Hello\n你好 `[zh-cn]`")
+    assert.equal(r.messages.get("channel:valid").content, "Hello\n-# *你好* (🌐 → 🇨🇳)")
     r.fetch(async () => ({ ok: false, status: 429 }))
     emit(r.add("failure", { content: "Distinct failure text" }))
     await wait(1400)
@@ -206,7 +226,11 @@ test("MyMemory is keyless, preserves formatting, and stops on quota or service e
     const before = r.calls.length
     assert.equal(await r.api.translateText("Hello <@123> `code` https://example.com"), "你好 <@123> `code` https://example.com")
     assert.equal(r.calls.length, before, "Repeated text should use cache")
-    await assert.rejects(r.api.translateWithProvider("Hello", "zh-CN", { translator: 5, mymemory_source: "auto" }), /source language/)
+    r.fetch(async url => {
+        assert.equal(new URL(url).searchParams.get("langpair"), "autodetect|zh-CN")
+        return { ok: true, json: async () => ({ responseStatus: "200", responseData: { translatedText: "你好" } }) }
+    })
+    assert.equal(await r.api.translateWithProvider("Hello", "zh-CN", { translator: 5, mymemory_source: "auto" }), "你好")
     r.fetch(async () => ({ ok: true, json: async () => ({ responseStatus: 403, responseData: { translatedText: "ERROR" } }) }))
     await assert.rejects(r.api.translateWithProvider("Hello", "zh-CN", { translator: 5 }), /language pair/)
     r.fetch(async () => ({ ok: true, json: async () => ({ responseStatus: 403, quotaFinished: true }) }))
@@ -247,68 +271,9 @@ test("cache keys respect source language, target and provider configuration", as
     assert.equal(r.calls.length, 3)
 })
 
-test("Google sends only shared-WebView native calls, merges duplicates and serializes requests", async () => {
-    const r = await runtime()
-    r.settings.translator = 1
-    r.native(async method => {
-        assert.equal(method, 'google.translate')
-        return { ok: true, text: '你好', source_lang: 'en', transport: 'shared-webview' }
-    })
-    const first = r.api.translateText('hello google')
-    const duplicate = r.api.translateText('hello google')
-    assert.equal(await first, '你好')
-    assert.equal(await duplicate, '你好')
-    await r.api.translateText('hello google')
-    assert.equal(r.nativeCalls.length, 1)
-    await r.api.translateText('different text')
-    assert.equal(r.nativeCalls.length, 2)
-    assert.ok(r.nativeCalls[1].at - r.nativeCalls[0].at >= 1400)
-    assert.equal(r.calls.length, 0, 'Google must never fall back to fetch')
-    assert.equal(r.nativeCalls[0].options.probe, false)
-})
 
-test("Google verification pauses ordinary native requests, while a user test probes the same transport", async () => {
-    const r = await runtime()
-    r.settings.translator = 1
-    r.native(async () => ({ ok: false, kind: 'blocked', message: '需要手动校验', retryAfterMs: 0 }))
-    await assert.rejects(r.api.translateText('hello'), /手动校验/)
-    await assert.rejects(r.api.translateText('another text'), /已暂停/)
-    assert.equal(r.nativeCalls.length, 1)
-    assert.equal(r.settings.google_paused, true)
-    r.advance(2000)
-    r.native(async (method, options) => {
-        assert.equal(method, 'google.translate')
-        assert.equal(options.probe, true)
-        assert.equal(options.text, 'Hello')
-        return { ok: true, text: '你好', transport: 'shared-webview' }
-    })
-    await r.api.GTranslate.testConnection()
-    assert.equal(r.settings.google_paused, false)
-    assert.equal(r.nativeCalls.length, 2)
-    assert.equal(r.calls.length, 0)
-})
 
-test("Google refuses an old native host and a non-WebView response instead of silently using fetch", async () => {
-    const r = await runtime()
-    r.settings.translator = 1
-    r.native(async () => { throw Error('Unknown method google.translate') })
-    await assert.rejects(r.api.translateText('old host'), /viewport.3/)
-    assert.equal(r.calls.length, 0)
-    r.advance(2000)
-    r.native(async () => ({ ok: true, text: 'wrong transport', transport: 'fetch' }))
-    await assert.rejects(r.api.GTranslate.testConnection(), /共享 WebView/)
-    assert.equal(r.calls.length, 0)
-})
 
-test("Google native rate limits retain Retry-After and do not report verification success", async () => {
-    const r = await runtime()
-    r.settings.translator = 1
-    r.settings.google_paused = true
-    r.native(async () => ({ ok: false, kind: 'rate', message: '仍需等待', retryAfterMs: 90000 }))
-    await assert.rejects(r.api.GTranslate.testConnection(), error => error.kind === 'rate' && error.retryAfterMs === 90000)
-    assert.equal(r.settings.google_paused, true)
-    assert.equal(r.calls.length, 0)
-})
 
 
 test("request timeout also covers a stalled response body", async () => {
@@ -318,30 +283,6 @@ test("request timeout also covers a stalled response body", async () => {
 })
 
 
-test("blocked Google auto translation stays paused until a real plugin test succeeds", async () => {
-    const r = await runtime()
-    Object.assign(r.settings, { translator: 1, auto_enabled: true })
-    r.native(async () => ({ ok: false, kind: 'blocked', message: '需要手动校验' }))
-    const stop = r.api.auto()
-    const emit = message => r.listeners.get("MESSAGE_CREATE")?.({ message })
-    emit(r.add("blocked"))
-    await wait(180)
-    assert.equal(r.settings.google_paused, true)
-    r.advance(61000)
-    emit(r.add("still-paused", { content: "A later message" }))
-    await wait(180)
-    assert.equal(r.nativeCalls.filter(call => call.method === "google.translate").length, 1, "Incoming messages must not retry a blocked Google endpoint")
-    r.native(async () => ({ ok: true, text: '你好', transport: 'shared-webview' }))
-    await r.api.GTranslate.testConnection()
-    assert.equal(r.settings.google_paused, false)
-    emit(r.add("resumed", { content: "A new message" }))
-    await wait(1700)
-    assert.equal(r.nativeCalls.filter(call => call.method === "google.translate").length, 3)
-    assert.equal(r.calls.length, 0)
-    assert.match(r.messages.get("channel:resumed").content, /你好/)
-    stop()
-    r.api.clearTranslations()
-})
 
 test("visible mode translates only viewport messages and follows scrolling, not channel history", async () => {
     const r = await runtime()
@@ -397,7 +338,7 @@ test("removed Apple selection migrates to keyless MyMemory and an old host pause
     assert.equal(r.settings.translator, 5)
     assert.equal(r.settings.apple_source, undefined)
     assert.equal(r.api.providers.length, 8)
-    assert.match(r.api.providers[7], /Unbound-compatible/)
+    assert.match(r.api.providers[7], /Google Translate/)
     Object.assign(r.settings, { auto_enabled: true, auto_mode: "visible" })
     r.native(async () => { throw Error("Unknown method chat.visibleMessages") })
     r.add("offscreen")
@@ -523,25 +464,3 @@ test("an error from the previous service cannot pause the newly selected service
     stop(); r.api.clearTranslations()
 })
 
-test("stopping Google cancels queued jobs without destroying or exporting its native session", async () => {
-    const r = await runtime()
-    let finish
-    r.native(async method => {
-        if (method === 'google.translate') return new Promise(resolve => { finish = resolve })
-        if (method === 'google.cancelRequests') {
-            finish({ ok: false, kind: 'message', message: 'Google 请求已取消。' })
-            return { cancelled: true }
-        }
-        throw Error('Unexpected native method')
-    })
-    const first = r.api.GTranslate.translate('first', 'en', 'zh-CN')
-    const second = r.api.GTranslate.translate('second', 'en', 'zh-CN')
-    const firstRejected = assert.rejects(first, /取消/)
-    const secondRejected = assert.rejects(second, /取消/)
-    await wait(0)
-    r.api.GTranslate.stop()
-    await Promise.all([firstRejected, secondRejected])
-    assert.equal(r.nativeCalls.filter(call => call.method === 'google.translate').length, 1)
-    assert.equal(r.nativeCalls.filter(call => call.method === 'google.cancelRequests').length, 1)
-    assert.equal(r.calls.length, 0)
-})

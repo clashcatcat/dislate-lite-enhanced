@@ -1,7 +1,8 @@
 import { findByStoreName } from "@vendetta/metro"
 import { FluxDispatcher } from "@vendetta/metro/common"
 import { settings } from "./config"
-import { translateText } from "./api"
+import { translateTextResult } from "./api"
+import { formatTranslation } from "./formatTranslation"
 const MessageStore = findByStoreName("MessageStore")
 const ChannelStore = findByStoreName("ChannelStore")
 const cache = new Map<string, { original: string, rendered: string }>()
@@ -24,10 +25,10 @@ export async function translateMessage(message: any, allowed: () => boolean | Pr
     pending.add(key)
     try {
         if (!await allowed() || version !== generation) return "skipped"
-        const text = await translateText(original, target)
+        const { text, source } = await translateTextResult(original, target)
         if (!await allowed() || version !== generation || MessageStore.getMessage(message.channel_id, message.id)?.content !== original) return "skipped"
         if (text.trim() === original.trim()) return "unchanged"
-        const rendered = settings.immersive_enabled ? `${original}\n${text} \`[${target.toLowerCase()}]\`` : `${text} \`[${target.toLowerCase()}]\``
+        const rendered = formatTranslation(original, text, source, target, settings.immersive_enabled)
         cache.set(key, { original, rendered })
         if (cache.size > 500) {
             const oldest = cache.keys().next().value

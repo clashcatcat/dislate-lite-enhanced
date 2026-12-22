@@ -44,7 +44,7 @@ function requestMyMemory(url: string, fetchJson: (url: string) => Promise<any>) 
         nextRequest = Date.now() + 1200
         try {
             const data = await fetchJson(url)
-            if (data?.quotaFinished) throw translationError("MyMemory 匿名每日额度已用完，请稍后再用或选择其他服务。", "quota")
+            if (data?.quotaFinished || /MYMEMORY WARNING|USED ALL AVAILABLE FREE TRANSLATIONS/i.test(String(data?.responseData?.translatedText ?? ""))) throw translationError("MyMemory 匿名每日额度已用完，请稍后再用或选择其他服务。", "quota")
             if (Number(data?.responseStatus) === 429) throw translationError("MyMemory 暂时限流，请等待后重试。", "rate", 60000)
             return data
         } catch (error) {
@@ -59,9 +59,9 @@ function requestMyMemory(url: string, fetchJson: (url: string) => Promise<any>) 
     return result
 }
 export async function translateMyMemory(text: string, target: string, source: string,
-    fetchJson: (url: string) => Promise<any>) {
-    if (!/^[a-z]{2,3}(-[a-z]{2,8})?$/i.test(source) || source.toLowerCase() === "auto") {
-        throw Error("MyMemory needs a source language code, e.g. en or ja (not auto). Set it in Translator settings.")
+    fetchJson: (url: string) => Promise<any>, onSource?: (source: string) => void) {
+    if (source.toLowerCase() !== "auto" && !/^[a-z]{2,3}(-[a-z]{2,8})?$/i.test(source)) {
+        throw Error("MyMemory needs a source language code, e.g. en, ja or auto. Set it in Translator settings.")
     }
     if (!/^[a-z]{2,3}(-[a-z]{2,8})?$/i.test(target)) throw Error("Set a valid target language code")
     if (source.toLowerCase() === target.toLowerCase()) return text
@@ -69,11 +69,15 @@ export async function translateMyMemory(text: string, target: string, source: st
     for (const chunk of splitMyMemoryText(text)) {
         const [, leading, content, trailing] = /^(\s*)([\s\S]*?)(\s*)$/.exec(chunk)
         if (!content) { result += chunk; continue }
-        const query = new URLSearchParams({ q: content, langpair: `${source}|${target}` })
+        // Match Unbound's auto-detection parameter without depending on Hermes URLSearchParams.
+        const pair = `${source.toLowerCase() === "auto" ? "autodetect" : source}|${target}`
+        const query = `langpair=${encodeURIComponent(pair)}&q=${encodeURIComponent(content)}`
         const data = await requestMyMemory(`https://api.mymemory.translated.net/get?${query}`, fetchJson)
         if (Number(data?.responseStatus) !== 200 || typeof data?.responseData?.translatedText !== "string" || !data.responseData.translatedText.trim()) {
             throw Error("MyMemory returned no translation. Check the source/target language pair and try again later.")
         }
+        const detected = data.responseData.detectedLanguage
+        if (typeof detected === "string") onSource?.(detected)
         result += leading + decodeEntities(data.responseData.translatedText) + trailing
     }
     return result
