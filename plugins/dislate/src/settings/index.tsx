@@ -32,12 +32,12 @@ export default () => {
 
     return (
         <ScrollView>
-            <Text style={styles.subheaderText}>Dislate Enhanced · 1.5.3</Text>
+            <Text style={styles.subheaderText}>Dislate Enhanced · 1.5.4</Text>
             <FormRow label="自动翻译状态（点击恢复）" subLabel={[autoStatusLabel(), settings.auto_pause_reason, settings.auto_last_error].filter(Boolean).join("\n")}
                 onPress={() => { settings.auto_resume_nonce = (settings.auto_resume_nonce ?? 0) + 1 }} />
             <FormSwitchRow
                 label="自动翻译"
-                subLabel="默认只翻译当前屏幕可见的聊天消息，滚动停止后处理新出现的消息。需要新版 Distra dylib；消息会发送给选定服务。"
+                subLabel="只翻译当前屏幕可见消息，按消息时间从上往下处理；滚动停止后处理新出现的消息。消息会发送给选定服务。"
                 value={settings.auto_enabled}
                 onValueChange={(value) => { settings.auto_enabled = value }}
             />

@@ -6,6 +6,7 @@ import { translateMessage, isTranslated } from "../translation"
 import { visibleMessages } from "../api/Native"
 import { translationError, isTranslationError } from "../api/Errors"
 import { saveAutoFailure, setAutoStatus } from "../autoStatus"
+import { compareMessageIds } from "../messageOrder"
 
 export default function patchAutoTranslate() {
     const SelectedChannelStore = findByStoreName("SelectedChannelStore")
@@ -95,7 +96,7 @@ export default function patchAutoTranslate() {
     async function drain() {
         syncConfig()
         if (stopped || paused || job || Date.now() < retryAt) { scheduleDrain(); return }
-        const next = queue.entries().next().value
+        const next = [...queue.entries()].sort((left, right) => compareMessageIds(left[1].id, right[1].id))[0]
         if (!next) return
         queue.delete(next[0])
         const message = MessageStore.getMessage(next[1].channel_id, next[1].id) ?? next[1]
@@ -120,7 +121,9 @@ export default function patchAutoTranslate() {
         } finally {
             if (job === active) {
                 job = undefined
-                nextDrainAt = Date.now() + 1200
+                // Google and MyMemory already serialize and pace requests themselves.
+                // Do not add another post-response delay to their own rate limiter.
+                nextDrainAt = Date.now() + ([5, 7].includes(settings.translator) ? 0 : 1200)
                 scheduleDrain()
             }
         }
@@ -146,7 +149,7 @@ export default function patchAutoTranslate() {
             if (!snapshot.supported || !Array.isArray(snapshot.ids)) throw translationError("当前 Discord 的可见消息接口不兼容；不会扫描整个频道。", "bridge")
             scrolling = Boolean(snapshot.scrolling); visible = new Set(snapshot.ids)
             for (const [key, message] of queue) if (!eligible(message)) queue.delete(key)
-            if (!scrolling) for (const id of visible) enqueue(MessageStore.getMessage(current, id))
+            if (!scrolling) for (const id of [...visible].sort(compareMessageIds)) enqueue(MessageStore.getMessage(current, id))
         } catch (error) {
             syncConfig()
             if (!stopped && version === epoch) { visible.clear(); queue.clear(); fail(error, true) }

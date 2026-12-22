@@ -66,6 +66,30 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+test("visible Google queue reads top to bottom precisely and does not double-throttle slow replies", async () => {
+    const r = await runtime({ initialSettings: { translator: 7, auto_enabled: true, auto_mode: "visible" } })
+    const ids = ["1234567890123456802", "1234567890123456801", "1234567890123456800"]
+    for (const id of ids) r.add(id, { content: `Message ${id}` })
+    r.native(async () => ({ supported: true, ids, scrolling: false }))
+    let finish
+    r.fetch(() => new Promise(resolve => { finish = resolve }))
+    const stop = r.api.auto()
+    try {
+        await wait(180)
+        assert.equal(r.calls.length, 1)
+        assert.equal(new URL(r.calls[0].url).searchParams.get("q"), `Message ${ids[2]}`)
+        r.advance(2000)
+        finish({ ok: true, json: async () => [["第一条译文", "en"]] })
+        await wait(0)
+        r.fetch(async () => ({ ok: true, json: async () => [["第二条译文", "en"]] }))
+        await r.tick(110)
+        assert.equal(r.calls.length, 2, "No extra 1.2-second delay after a slow Google response")
+        assert.equal(new URL(r.calls[1].url).searchParams.get("q"), `Message ${ids[1]}`)
+        await r.tick(110)
+        assert.equal(r.calls.length, 2, "Google still enforces its own minimum request interval")
+    } finally { stop(); r.api.clearTranslations() }
+})
+
 test("old Google settings migrate and cached source language renders Unbound-style flags", async () => {
     const r = await runtime({ initialSettings: { translator: 1, google_paused: true, immersive_enabled: true } })
     assert.equal(r.settings.translator, 7)
