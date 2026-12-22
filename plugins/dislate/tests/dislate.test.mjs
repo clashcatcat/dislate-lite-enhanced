@@ -66,6 +66,35 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+test("reply bodies translate in visible and new-message modes without fetching quoted history", async t => {
+    for (const mode of ["visible", "new"]) await t.test(mode, async () => {
+        const r = await runtime({ initialSettings: { auto_enabled: true, auto_mode: mode, immersive_enabled: true } })
+        const reference = { message_id: "quoted-offscreen", channel_id: "channel" }
+        const reply = r.add("reply", { type: 19, content: "Reply body", message_reference: reference })
+        r.add("quoted-offscreen", { content: "Quoted history stays original" })
+        const own = r.add("own-reply", { type: 19, author: { id: "me" } })
+        const system = r.add("system", { type: 7 })
+        r.native(async method => {
+            assert.equal(method, "chat.visibleMessages")
+            return { supported: true, ids: [reply.id, own.id, system.id], scrolling: false }
+        })
+        const stop = r.api.auto()
+        try {
+            if (mode === "new") for (const message of [own, system, reply]) r.listeners.get("MESSAGE_CREATE")({ message })
+            await wait(180)
+            assert.equal(r.calls.length, 1)
+            assert.equal(r.calls[0].body[0].Text, "Reply body")
+            assert.match(r.messages.get("channel:reply").content, /-# \*你好\*/)
+            assert.equal(r.messages.get("channel:reply").message_reference, reference)
+            assert.equal(r.messages.get("channel:quoted-offscreen").content, "Quoted history stays original")
+            assert.equal(r.messages.get("channel:own-reply").content, "Hello")
+            assert.equal(r.messages.get("channel:system").content, "Hello")
+            r.api.revertMessage(r.messages.get("channel:reply"))
+            assert.equal(r.messages.get("channel:reply").content, "Reply body")
+        } finally { stop(); r.api.clearTranslations() }
+    })
+})
+
 test("visible Google queue reads top to bottom precisely and does not double-throttle slow replies", async () => {
     const r = await runtime({ initialSettings: { translator: 7, auto_enabled: true, auto_mode: "visible" } })
     const ids = ["1234567890123456802", "1234567890123456801", "1234567890123456800"]

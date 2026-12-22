@@ -41,7 +41,8 @@ export default function patchAutoTranslate() {
         && message.channel_id === channel()
         && (settings.auto_mode !== "visible" || (!scrolling && visible.has(message.id)))
         && message.author?.id !== UserStore?.getCurrentUser?.()?.id
-        && message.type === 0 && typeof message.content === "string" && message.content.length <= 4000
+        // Replies have their own message type, despite containing ordinary user text.
+        && (message.type === 0 || message.type === 19) && typeof message.content === "string" && message.content.length <= 4000
         && /\p{L}/u.test(message.content.replace(/```[\s\S]*?```|`[^`\n]+`|https?:\/\/\S+|<[^>]+>/g, ""))
     async function allowedNow(message: any, version: number) {
         syncConfig()
