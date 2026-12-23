@@ -13,6 +13,7 @@ export interface Settings {
     ai_model?: string
     mymemory_source?: string
     bili_parallel?: boolean
+    message_buttons?: boolean
     auto_mode?: "visible" | "new"
     auto_status?: string
     auto_retry_at?: number
@@ -29,6 +30,7 @@ settings.immersive_enabled ??= true
 settings.auto_enabled ??= false
 settings.mymemory_source ??= "en"
 settings.bili_parallel ??= false
+settings.message_buttons ??= true
 // Both existing Google selections now use the working fetch provider.
 if (settings.translator === 1) settings.translator = 7
 delete (storage as any).google_paused

@@ -27,6 +27,7 @@ test("built plugin starts, exposes and renders settings, and cleans up", async (
     }
     const vendetta = {
         metro: {
+            findByName: () => undefined,
             findByProps: (...props) => props.includes('openLazy') ? { openLazy() {}, hideActionSheet() {} }
                 : props.includes('ActionSheetRow') ? { ActionSheetRow: Row } : { sendBotMessage() {} },
             findByStoreName: () => ({ getMessage() {}, getChannel() {}, getCurrentUser() { return { id: 'me' } }, getChannelId() { return 'channel' } }),
@@ -58,6 +59,7 @@ test("built plugin starts, exposes and renders settings, and cleans up", async (
     const settingsTree = plugin.settings()
     assert.match(JSON.stringify(settingsTree), /Dislate Enhanced/)
     assert.match(JSON.stringify(settingsTree), /自动翻译/)
+    assert.match(JSON.stringify(settingsTree), /消息下方翻译按钮/)
     function findLabel(node, label) {
         if (!node || typeof node !== 'object') return
         if (node.props?.label === label) return node

@@ -2,7 +2,7 @@ import { findByStoreName } from "@vendetta/metro"
 import { FluxDispatcher } from "@vendetta/metro/common"
 import { showToast } from "@vendetta/ui/toasts"
 import { settings } from "../config"
-import { translateMessage, isTranslated } from "../translation"
+import { translateMessage, isTranslated, isManuallyRestored } from "../translation"
 import { visibleMessages } from "../api/Native"
 import { translationError, isTranslationError } from "../api/Errors"
 import { saveAutoFailure, setAutoStatus } from "../autoStatus"
@@ -41,6 +41,7 @@ export default function patchAutoTranslate() {
         && message.channel_id === channel()
         && (settings.auto_mode !== "visible" || (!scrolling && visible.has(message.id)))
         && message.author?.id !== UserStore?.getCurrentUser?.()?.id
+        && !isManuallyRestored(message)
         // Replies have their own message type, despite containing ordinary user text.
         && (message.type === 0 || message.type === 19) && typeof message.content === "string" && message.content.length <= 4000
         && /\p{L}/u.test(message.content.replace(/```[\s\S]*?```|`[^`\n]+`|https?:\/\/\S+|<[^>]+>/g, ""))

@@ -7,9 +7,11 @@ const MessageStore = findByStoreName("MessageStore")
 const ChannelStore = findByStoreName("ChannelStore")
 const cache = new Map<string, { original: string, rendered: string }>()
 const pending = new Set<string>()
+const manuallyRestored = new Map<string, string>()
 let generation = 0
 const keyOf = (message: any) => `${message.channel_id}:${message.id}`
 export const isTranslated = (message: any) => cache.get(keyOf(message))?.rendered === message.content
+export const isManuallyRestored = (message: any) => manuallyRestored.get(keyOf(message)) === message.content
 function update(message: any, content: string) {
     FluxDispatcher.dispatch({ type: "MESSAGE_UPDATE", message: { id: message.id, channel_id: message.channel_id,
         guild_id: ChannelStore.getChannel(message.channel_id)?.guild_id, content }, log_edit: false, otherPluginBypass: true })
@@ -21,6 +23,7 @@ export async function translateMessage(message: any, allowed: () => boolean | Pr
     const current = MessageStore.getMessage(message.channel_id, message.id)
     if (!current?.content || isTranslated(current)) return "skipped"
     const original = current.content
+    manuallyRestored.delete(key)
     const version = generation
     const target = settings.target_lang
     pending.add(key)
@@ -46,7 +49,11 @@ export async function translateMessage(message: any, allowed: () => boolean | Pr
 export function revertMessage(message: any) {
     const key = keyOf(message)
     const entry = cache.get(key)
-    if (entry && MessageStore.getMessage(message.channel_id, message.id)?.content === entry.rendered) update(message, entry.original)
+    if (entry && MessageStore.getMessage(message.channel_id, message.id)?.content === entry.rendered) {
+        manuallyRestored.set(key, entry.original)
+        if (manuallyRestored.size > 500) manuallyRestored.delete(manuallyRestored.keys().next().value)
+        update(message, entry.original)
+    }
     cache.delete(key)
 }
 export function clearTranslations() {
@@ -57,4 +64,5 @@ export function clearTranslations() {
     }
     cache.clear()
     pending.clear()
+    manuallyRestored.clear()
 }

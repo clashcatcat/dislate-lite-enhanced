@@ -66,6 +66,24 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+test("manual restore is not immediately undone by automatic translation", async () => {
+    const r = await runtime({ initialSettings: { auto_enabled: true, auto_mode: "visible", immersive_enabled: true } })
+    const message = r.add("m")
+    r.native(async () => ({ supported: true, ids: [message.id], scrolling: false }))
+    await r.api.translateMessage(message)
+    r.api.revertMessage(r.messages.get("channel:m"))
+    assert.equal(r.api.isManuallyRestored(r.messages.get("channel:m")), true)
+    const stop = r.api.auto()
+    try {
+        await wait(180)
+        assert.equal(r.calls.length, 1)
+        assert.equal(r.messages.get("channel:m").content, "Hello")
+        await r.api.translateMessage(r.messages.get("channel:m"))
+        assert.match(r.messages.get("channel:m").content, /你好/)
+        assert.equal(r.api.isManuallyRestored(r.messages.get("channel:m")), false)
+    } finally { stop(); r.api.clearTranslations() }
+})
+
 test("Bilibili keeps serial mode by default and times out stalled response bodies", async () => {
     const r = await runtime()
     assert.equal(r.settings.bili_parallel, false)
