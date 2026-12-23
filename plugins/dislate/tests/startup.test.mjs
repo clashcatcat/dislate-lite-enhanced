@@ -77,6 +77,10 @@ test("built plugin starts, exposes and renders settings, and cleans up", async (
     assert.ok(!JSON.stringify(googlePage).includes("WebView"))
     assert.ok(!JSON.stringify(plugin.settings()).includes("诊断"))
     assert.ok(findLabel(plugin.settings(), "自动翻译状态（点击恢复）"))
+    vendetta.plugin.storage.translator = 8
+    const biliPage = navigation.at(-1).render()
+    assert.ok(findLabel(biliPage, "B 站 Index-Translate"))
+    assert.ok(!JSON.stringify(biliPage).includes("API key (optional"))
     plugin.onUnload()
     assert.equal(patches, 0)
     assert.equal(commands, 0)

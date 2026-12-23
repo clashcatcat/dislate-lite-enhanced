@@ -27,7 +27,7 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
         unsubscribe: (name, fn) => { if (listeners.get(name) === fn) listeners.delete(name) }
     }
     const bundle = await build({ stdin: {
-        contents: 'export * from "./src/api/providers"; export * from "./src/api"; export * from "./src/translation"; export { default as auto } from "./src/patches/AutoTranslate";',
+        contents: 'export * from "./src/api/providers"; export * from "./src/api"; export * from "./src/api/Bilibili"; export * from "./src/translation"; export { default as auto } from "./src/patches/AutoTranslate";',
         resolveDir: path.resolve("plugins/dislate")
     }, bundle: true, write: false, platform: "node", format: "cjs", plugins: [{ name: "vendetta-mocks", setup(builder) {
         builder.onResolve({ filter: /^@vendetta/ }, args => ({ path: args.path, namespace: "mock" }))
@@ -65,6 +65,80 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
         fetch: fn => { fetchImpl = fn }, select: channel => { selected = channel }, advance: ms => { clockOffset += ms }, native: fn => { nativeImpl = fn }, tick }
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+test("Bilibili needs no credentials, preserves tokens, distinguishes Chinese variants and caches translations", async () => {
+    const r = await runtime({ initialSettings: { translator: 8, ai_key: "unrelated-secret" } })
+    r.fetch(async () => ({ ok: true, json: async () => ({ choices: [{ finish_reason: "stop", message: { content: "<think>internal</think>\n你好 [[0]] [[1]]" } }] }) }))
+    const text = "Hello <@123> https://example.com"
+    assert.equal(await r.api.translateText(text), "你好 <@123> https://example.com")
+    const call = r.calls[0]
+    assert.equal(call.url, "https://index-translate.bilibili.com/v1/chat/completions")
+    assert.equal(call.options.method, "POST")
+    assert.equal(call.options.headers.Authorization, undefined)
+    assert.equal(call.options.headers.Cookie, undefined)
+    assert.ok(!JSON.stringify(call).includes("unrelated-secret"))
+    assert.equal(call.body.model, "Index-Translate-35B-A3B")
+    assert.equal(call.body.stream, false)
+    assert.equal(call.body.temperature, 0)
+    assert.equal(call.body.chat_template_kwargs.enable_thinking, false)
+    assert.equal(call.body.messages[0].role, "user")
+    assert.match(call.body.messages[0].content, /简体中文/)
+    await r.api.translateText(text)
+    assert.equal(r.calls.length, 1)
+    assert.equal((await r.api.translateTextResult(text)).source, "auto", "Do not fabricate detected source language")
+    r.advance(2000)
+    await r.api.translateText(text, "zh-TW")
+    assert.match(r.calls.at(-1).body.messages[0].content, /繁體中文/)
+})
+
+test("Bilibili rejects truncated, refused, empty and unfinished reasoning outputs and keeps Retry-After", async () => {
+    const r = await runtime()
+    for (const [choice, kind] of [
+        [{ finish_reason: "length", message: { content: "partial" } }, "message"],
+        [{ finish_reason: "stop", message: { refusal: "refused" } }, "message"],
+        [{ finish_reason: "stop", message: { content: "<think>unfinished" } }, "network"],
+        [{ finish_reason: "stop", message: { content: " " } }, "network"]
+    ]) {
+        r.advance(2000)
+        r.fetch(async () => ({ ok: true, json: async () => ({ choices: [choice] }) }))
+        await assert.rejects(r.api.translateWithProvider("Hello", "zh-CN", { translator: 8 }), error => error.kind === kind)
+    }
+    r.advance(2000)
+    r.fetch(async () => ({ ok: false, status: 429, headers: { get: () => "90" } }))
+    await assert.rejects(r.api.translateWithProvider("Hello", "zh-CN", { translator: 8 }), error => error.kind === "rate" && error.retryAfterMs === 90000)
+})
+
+test("Bilibili visible reply results cannot overwrite offscreen messages", async () => {
+    const r = await runtime({ initialSettings: { translator: 8, auto_enabled: true, auto_mode: "visible" } })
+    const reply = r.add("reply", { type: 19 })
+    let ids = [reply.id], finish
+    r.native(async () => ({ supported: true, ids, scrolling: false }))
+    r.fetch(() => new Promise(resolve => { finish = resolve }))
+    const stop = r.api.auto()
+    try {
+        await wait(180)
+        assert.equal(r.calls.length, 1)
+        ids = []
+        finish({ ok: true, json: async () => ({ choices: [{ finish_reason: "stop", message: { content: "你好" } }] }) })
+        await wait(0)
+        assert.equal(r.messages.get("channel:reply").content, "Hello")
+    } finally { stop(); r.api.stopBilibili(); r.api.clearTranslations() }
+})
+
+test("stopping Bilibili cancels jobs queued before unload", async () => {
+    const r = await runtime()
+    let finish
+    r.fetch(() => new Promise(resolve => { finish = resolve }))
+    const first = r.api.translateWithProvider("First", "zh-CN", { translator: 8 })
+    const second = r.api.translateWithProvider("Second", "zh-CN", { translator: 8 })
+    const firstCheck = assert.rejects(first, /已取消/)
+    const secondCheck = assert.rejects(second, /已取消/)
+    await wait(0)
+    r.api.stopBilibili()
+    finish({ ok: true, json: async () => ({ choices: [{ message: { content: "stale" } }] }) })
+    await Promise.all([firstCheck, secondCheck])
+    assert.equal(r.calls.length, 1)
+})
 
 test("reply bodies translate in visible and new-message modes without fetching quoted history", async t => {
     for (const mode of ["visible", "new"]) await t.test(mode, async () => {
@@ -390,7 +464,7 @@ test("removed Apple selection migrates to keyless MyMemory and an old host pause
     const r = await runtime({ initialSettings: { translator: 6, apple_source: "en" } })
     assert.equal(r.settings.translator, 5)
     assert.equal(r.settings.apple_source, undefined)
-    assert.equal(r.api.providers.length, 8)
+    assert.equal(r.api.providers.length, 9)
     assert.match(r.api.providers[7], /Google Translate/)
     Object.assign(r.settings, { auto_enabled: true, auto_mode: "visible" })
     r.native(async () => { throw Error("Unknown method chat.visibleMessages") })

@@ -5,6 +5,7 @@ import Settings from "./settings"
 export { settings } from "./config"
 import patchAutoTranslate from "./patches/AutoTranslate"
 import { stopGoogleWeb } from "./api/GoogleWeb"
+import { stopBilibili } from "./api/Bilibili"
 import { clearTranslationCache } from "./api"
 import { clearTranslations } from "./translation"
 
@@ -16,6 +17,6 @@ export default {
         patchCommands(),
         patchAutoTranslate()
     ],
-    onUnload: () => { for (const unpatch of patches) unpatch(); stopGoogleWeb(); clearTranslations(); clearTranslationCache() },
+    onUnload: () => { for (const unpatch of patches) unpatch(); stopGoogleWeb(); stopBilibili(); clearTranslations(); clearTranslationCache() },
     settings: Settings
 }

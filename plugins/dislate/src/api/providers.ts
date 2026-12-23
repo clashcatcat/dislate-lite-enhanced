@@ -1,9 +1,10 @@
 import { translationError, isTranslationError } from "./Errors"
 import { translateMyMemory } from "./MyMemory"
 import { translateGoogleWeb } from "./GoogleWeb"
+import { translateBilibili } from "./Bilibili"
 import type { Settings } from "../config"
 // Slot 6 is reserved for the removed Apple provider so existing settings keep migrating.
-export const providers = ["DeepL (public DeepLX)", "Google (removed)", "Microsoft Translator (Azure)", "LibreTranslate", "OpenAI-compatible", "MyMemory (free, no API key)", "Apple (removed)", "Google Translate (free, no API key)"]
+export const providers = ["DeepL (public DeepLX)", "Google (removed)", "Microsoft Translator (Azure)", "LibreTranslate", "OpenAI-compatible", "MyMemory (free, no API key)", "Apple (removed)", "Google Translate (free, no API key)", "Bilibili Index-Translate (free, no API key)"]
 export async function fetchJson(url: string, options: RequestInit = {}): Promise<any> {
     let timer: ReturnType<typeof setTimeout>
     const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined
@@ -63,6 +64,9 @@ export async function translateWithProvider(text: string, target: string, config
             break
         case 7:
             result = await translateGoogleWeb(text, target, fetchJson, onSource)
+            break
+        case 8:
+            result = await translateBilibili(text, target, fetchJson)
             break
         default: throw Error("Unknown translation provider")
     }

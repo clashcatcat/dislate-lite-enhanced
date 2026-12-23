@@ -17,6 +17,8 @@ export default () => {
             onPress={() => { settings.translator = index }} />)}
         {settings.translator === 7 && <FormRow label="Google Translate"
             subLabel="免 Key，自动识别源语言。支持手动和可见消息自动翻译。" />}
+        {settings.translator === 8 && <FormRow label="B 站 Index-Translate"
+            subLabel="免费公共 API，无需 Key、登录或自建服务器。消息会发送到 B 站翻译服务；繁简中文按目标语言区分。支持现有自动翻译；未返回源语言时显示 🌐。公共服务可能限流或超时。" />}
         {settings.translator === 2 && <>
             {input("azure_key", "Azure API key", true)}
             {input("azure_region", "Azure region (if required)", false, "eastasia")}

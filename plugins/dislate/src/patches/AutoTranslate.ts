@@ -122,9 +122,9 @@ export default function patchAutoTranslate() {
         } finally {
             if (job === active) {
                 job = undefined
-                // Google and MyMemory already serialize and pace requests themselves.
+                // These providers already serialize and pace requests themselves.
                 // Do not add another post-response delay to their own rate limiter.
-                nextDrainAt = Date.now() + ([5, 7].includes(settings.translator) ? 0 : 1200)
+                nextDrainAt = Date.now() + ([5, 7, 8].includes(settings.translator) ? 0 : 1200)
                 scheduleDrain()
             }
         }
