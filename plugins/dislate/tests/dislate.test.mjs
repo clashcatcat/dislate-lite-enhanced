@@ -40,7 +40,7 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
     } }] })
     const timers = new Map()
     const setTimer = (fn, ms, ...args) => {
-        const delay = ms === 20000 ? requestTimeout : ms
+        const delay = ms === 20000 || ms === 30000 ? requestTimeout : ms
         const handle = setTimeout(() => { timers.delete(handle); fn(...args) }, delay)
         timers.set(handle, { due: Clock.now() + delay, fn: () => fn(...args) })
         return handle
@@ -65,6 +65,86 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
         fetch: fn => { fetchImpl = fn }, select: channel => { selected = channel }, advance: ms => { clockOffset += ms }, native: fn => { nativeImpl = fn }, tick }
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+test("Bilibili keeps serial mode by default and times out stalled response bodies", async () => {
+    const r = await runtime()
+    assert.equal(r.settings.bili_parallel, false)
+    let finish
+    r.fetch(() => new Promise(resolve => { finish = resolve }))
+    const first = r.api.translateWithProvider("First", "zh-CN", { translator: 8 })
+    const second = r.api.translateWithProvider("Second", "zh-CN", { translator: 8 })
+    const checks = [assert.rejects(first, /已取消/), assert.rejects(second, /已取消/)]
+    await wait(0)
+    await r.tick(2000)
+    assert.equal(r.calls.length, 1)
+    r.api.stopBilibili()
+    finish({ ok: true, json: async () => ({ choices: [{ message: { content: "stale" } }] }) })
+    await Promise.all(checks)
+    const timed = await runtime({ requestTimeout: 25, initialSettings: { translator: 8 } })
+    timed.fetch(async () => ({ ok: true, json: () => new Promise(() => {}) }))
+    await assert.rejects(timed.api.translateText("Hello"), /timed out/)
+    assert.equal(timed.calls[0].options.signal.aborted, true)
+})
+
+test("Bilibili translates two visible messages concurrently but renders them top to bottom", async () => {
+    const r = await runtime({ initialSettings: { translator: 8, bili_parallel: true, auto_enabled: true, auto_mode: "visible", immersive_enabled: true } })
+    const ids = ["1234567890123456800", "1234567890123456801"]
+    ids.forEach((id, index) => r.add(id, { content: `Message ${index}` }))
+    r.native(async () => ({ supported: true, ids: [...ids].reverse(), scrolling: false }))
+    const finish = []
+    r.fetch(() => new Promise(resolve => finish.push(resolve)))
+    const stop = r.api.auto()
+    try {
+        await wait(180)
+        assert.equal(r.calls.length, 1)
+        await r.tick(1600)
+        assert.equal(r.calls.length, 2, "Start the second request while the first is waiting")
+        finish[1]({ ok: true, json: async () => ({ choices: [{ message: { content: "第二条" } }] }) })
+        await wait(0)
+        assert.equal(r.updates.length, 0, "The lower message waits for the upper message before display")
+        finish[0]({ ok: true, json: async () => ({ choices: [{ message: { content: "第一条" } }] }) })
+        await wait(0)
+        assert.deepEqual(r.updates.map(event => event.message.id), ids)
+    } finally { stop(); r.api.stopBilibili(); r.api.clearTranslations() }
+})
+
+test("Bilibili limits all callers to two active requests and cancels queued work on stop", async () => {
+    const r = await runtime()
+    const finish = []
+    r.fetch(() => new Promise(resolve => finish.push(resolve)))
+    const requests = ["First", "Second", "Third"].map(text => r.api.translateWithProvider(text, "zh-CN", { translator: 8, bili_parallel: true }))
+    const checks = requests.map(request => assert.rejects(request, /已取消/))
+    await wait(0)
+    await r.tick(1600)
+    assert.equal(r.calls.length, 2)
+    await r.tick(5000)
+    assert.equal(r.calls.length, 2, "The third request cannot bypass the concurrency cap")
+    r.api.stopBilibili()
+    for (const done of finish) done({ ok: true, json: async () => ({ choices: [{ message: { content: "stale" } }] }) })
+    await Promise.all(checks)
+    assert.equal(r.calls.length, 2)
+})
+
+test("a parallel Bilibili success never clears a sibling rate-limit backoff", async () => {
+    const r = await runtime({ initialSettings: { translator: 8, bili_parallel: true, auto_enabled: true, auto_mode: "visible" } })
+    const ids = ["1234567890123456800", "1234567890123456801", "1234567890123456802"]
+    ids.forEach((id, index) => r.add(id, { content: `Message ${index}` }))
+    r.native(async () => ({ supported: true, ids, scrolling: false }))
+    const finish = []
+    r.fetch(() => new Promise(resolve => finish.push(resolve)))
+    const stop = r.api.auto()
+    try {
+        await wait(180)
+        await r.tick(1600)
+        finish[0]({ ok: false, status: 429, headers: { get: () => "90" } })
+        finish[1]({ ok: true, json: async () => ({ choices: [{ message: { content: "成功" } }] }) })
+        await wait(0)
+        assert.equal(r.settings.auto_status, "backoff")
+        assert.ok(r.settings.auto_retry_at - Date.now() >= 90000)
+        await r.tick(2000)
+        assert.equal(r.calls.length, 2)
+    } finally { stop(); r.api.stopBilibili(); r.api.clearTranslations() }
+})
 
 test("Bilibili needs no credentials, preserves tokens, distinguishes Chinese variants and caches translations", async () => {
     const r = await runtime({ initialSettings: { translator: 8, ai_key: "unrelated-secret" } })

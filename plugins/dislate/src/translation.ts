@@ -14,7 +14,8 @@ function update(message: any, content: string) {
     FluxDispatcher.dispatch({ type: "MESSAGE_UPDATE", message: { id: message.id, channel_id: message.channel_id,
         guild_id: ChannelStore.getChannel(message.channel_id)?.guild_id, content }, log_edit: false, otherPluginBypass: true })
 }
-export async function translateMessage(message: any, allowed: () => boolean | Promise<boolean> = () => true) {
+export async function translateMessage(message: any, allowed: () => boolean | Promise<boolean> = () => true,
+    beforeDisplay: () => Promise<void> = () => Promise.resolve()) {
     const key = keyOf(message)
     if (pending.has(key)) return "pending"
     const current = MessageStore.getMessage(message.channel_id, message.id)
@@ -26,6 +27,7 @@ export async function translateMessage(message: any, allowed: () => boolean | Pr
     try {
         if (!await allowed() || version !== generation) return "skipped"
         const { text, source } = await translateTextResult(original, target)
+        await beforeDisplay()
         if (!await allowed() || version !== generation || MessageStore.getMessage(message.channel_id, message.id)?.content !== original) return "skipped"
         if (text.trim() === original.trim()) return "unchanged"
         const rendered = formatTranslation(original, text, source, target, settings.immersive_enabled)

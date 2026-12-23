@@ -25,7 +25,7 @@ export default function patchAutoTranslate() {
     const keyOf = (message: any) => `${message.channel_id}:${message.id}`
     const stamp = (message: any) => JSON.stringify([message.content, settings.translator, settings.target_lang, settings.mymemory_source])
     const configSignature = () => JSON.stringify([settings.auto_enabled, settings.auto_mode, settings.translator,
-        settings.target_lang, settings.mymemory_source, settings.azure_key, settings.azure_region,
+        settings.target_lang, settings.mymemory_source, settings.bili_parallel, settings.azure_key, settings.azure_region,
         settings.libre_url, settings.libre_key, settings.ai_url, settings.ai_key, settings.ai_model, settings.auto_resume_nonce])
     function syncConfig() {
         const current = configSignature()
@@ -97,28 +97,47 @@ export default function patchAutoTranslate() {
     async function drain() {
         syncConfig()
         if (stopped || paused || job || Date.now() < retryAt) { scheduleDrain(); return }
-        const next = [...queue.entries()].sort((left, right) => compareMessageIds(left[1].id, right[1].id))[0]
-        if (!next) return
-        queue.delete(next[0])
-        const message = MessageStore.getMessage(next[1].channel_id, next[1].id) ?? next[1]
-        if (!eligible(message) || isTranslated(message) || processed.get(next[0]) === stamp(message) || skipped.get(next[0]) === stamp(message)) { scheduleDrain(); return }
+        const selected = [...queue.entries()].sort((left, right) => compareMessageIds(left[1].id, right[1].id)).slice(0, settings.translator === 8 && settings.bili_parallel ? 2 : 1)
+        const batch = selected.flatMap(([key, queued]) => {
+            queue.delete(key)
+            const message = MessageStore.getMessage(queued.channel_id, queued.id) ?? queued
+            return eligible(message) && !isTranslated(message) && processed.get(key) !== stamp(message) && skipped.get(key) !== stamp(message)
+                ? [{ key, message, stamp: stamp(message) }] : []
+        })
+        if (!batch.length) { if (queue.size) scheduleDrain(); return }
         const active = { epoch }; job = active
-        const originalStamp = stamp(message)
         setAutoStatus("running")
         try {
-            const outcome = await translateMessage(message, () => allowedNow(message, active.epoch))
+            let previous = Promise.resolve()
+            const requests = batch.map(({ message }) => {
+                const waitForPrevious = previous
+                const request = translateMessage(message, () => allowedNow(message, active.epoch), () => waitForPrevious)
+                previous = request.then(() => undefined, () => undefined)
+                return request
+            })
+            const outcomes = await Promise.allSettled(requests)
             syncConfig()
             if (stopped || active.epoch !== epoch) return
-            if (outcome === "pending" && eligible(message)) queue.set(next[0], message)
-            if ((outcome === "translated" || outcome === "unchanged") && eligible(message)) {
-                processed.set(next[0], originalStamp)
-                if (processed.size > 500) processed.delete(processed.keys().next().value)
+            let failed = false, succeeded = false
+            for (let index = 0; index < batch.length; index++) {
+                const { key, message, stamp: originalStamp } = batch[index]
+                const result = outcomes[index]
+                if (result.status === "rejected") { failed = true; fail(result.reason, false, message); continue }
+                const outcome = result.value
+                if (outcome === "pending" && eligible(message)) queue.set(key, message)
+                if ((outcome === "translated" || outcome === "unchanged") && eligible(message)) {
+                    succeeded = true; processed.set(key, originalStamp)
+                    if (processed.size > 500) processed.delete(processed.keys().next().value)
+                }
             }
-            if (outcome === "translated" || outcome === "unchanged") { failures = 0; retryAt = 0 }
-            setAutoStatus("idle")
+            // A sibling success must never clear the other's 429/config pause.
+            if (!failed) {
+                if (succeeded) { failures = 0; retryAt = 0 }
+                setAutoStatus("idle")
+            }
         } catch (error) {
             syncConfig()
-            if (!stopped && active.epoch === epoch) fail(error, false, message)
+            if (!stopped && active.epoch === epoch) fail(error, false, batch[0].message)
         } finally {
             if (job === active) {
                 job = undefined

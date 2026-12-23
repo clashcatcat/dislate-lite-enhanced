@@ -3,7 +3,7 @@ import { Forms } from "@vendetta/ui/components"
 import { useProxy } from "@vendetta/storage"
 import { settings } from "../config"
 import { providers } from "../api/providers"
-const { FormRow, FormInput } = Forms
+const { FormRow, FormInput, FormSwitchRow } = Forms
 export default () => {
     useProxy(settings)
     const input = (field: string, title: string, secret = false, placeholder = "") => <FormInput
@@ -19,6 +19,9 @@ export default () => {
             subLabel="免 Key，自动识别源语言。支持手动和可见消息自动翻译。" />}
         {settings.translator === 8 && <FormRow label="B 站 Index-Translate"
             subLabel="免费公共 API，无需 Key、登录或自建服务器。消息会发送到 B 站翻译服务；繁简中文按目标语言区分。支持现有自动翻译；未返回源语言时显示 🌐。公共服务可能限流或超时。" />}
+        {settings.translator === 8 && <FormSwitchRow label="两条并行预取（实验）"
+            subLabel="默认关闭。最多两条并行、仍按从上到下显示，启动间隔不少于 1.5 秒。可能减少多条消息排队，也可能增加服务端等待；如果变慢或限流请关闭。"
+            value={settings.bili_parallel} onValueChange={(value: boolean) => { settings.bili_parallel = value }} />}
         {settings.translator === 2 && <>
             {input("azure_key", "Azure API key", true)}
             {input("azure_region", "Azure region (if required)", false, "eastasia")}

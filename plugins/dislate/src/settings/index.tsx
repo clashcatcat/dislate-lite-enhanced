@@ -32,7 +32,7 @@ export default () => {
 
     return (
         <ScrollView>
-            <Text style={styles.subheaderText}>Dislate Enhanced · 1.5.6</Text>
+            <Text style={styles.subheaderText}>Dislate Enhanced · 1.5.7</Text>
             <FormRow label="自动翻译状态（点击恢复）" subLabel={[autoStatusLabel(), settings.auto_pause_reason, settings.auto_last_error].filter(Boolean).join("\n")}
                 onPress={() => { settings.auto_resume_nonce = (settings.auto_resume_nonce ?? 0) + 1 }} />
             <FormSwitchRow

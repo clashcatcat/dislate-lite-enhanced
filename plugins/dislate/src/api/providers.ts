@@ -5,7 +5,7 @@ import { translateBilibili } from "./Bilibili"
 import type { Settings } from "../config"
 // Slot 6 is reserved for the removed Apple provider so existing settings keep migrating.
 export const providers = ["DeepL (public DeepLX)", "Google (removed)", "Microsoft Translator (Azure)", "LibreTranslate", "OpenAI-compatible", "MyMemory (free, no API key)", "Apple (removed)", "Google Translate (free, no API key)", "Bilibili Index-Translate (free, no API key)"]
-export async function fetchJson(url: string, options: RequestInit = {}): Promise<any> {
+export async function fetchJson(url: string, options: RequestInit = {}, timeoutMs = 20000): Promise<any> {
     let timer: ReturnType<typeof setTimeout>
     const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined
     const read = async () => {
@@ -21,7 +21,7 @@ export async function fetchJson(url: string, options: RequestInit = {}): Promise
     }
     return Promise.race([
         read(),
-        new Promise((_, reject) => { timer = setTimeout(() => { controller?.abort(); reject(Error("Translation timed out")) }, 20000) })
+        new Promise((_, reject) => { timer = setTimeout(() => { controller?.abort(); reject(Error("Translation timed out")) }, timeoutMs) })
     ]).finally(() => clearTimeout(timer))
 }
 async function request(url: string, body: unknown, headers: Record<string, string> = {}) {
@@ -66,7 +66,7 @@ export async function translateWithProvider(text: string, target: string, config
             result = await translateGoogleWeb(text, target, fetchJson, onSource)
             break
         case 8:
-            result = await translateBilibili(text, target, fetchJson)
+            result = await translateBilibili(text, target, fetchJson, config.bili_parallel)
             break
         default: throw Error("Unknown translation provider")
     }
