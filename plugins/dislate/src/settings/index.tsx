@@ -33,7 +33,7 @@ export default () => {
 
     return (
         <ScrollView>
-            <Text style={styles.subheaderText}>Dislate Enhanced · 1.5.9</Text>
+            <Text style={styles.subheaderText}>Dislate Enhanced · 1.6.0</Text>
             <FormSwitchRow label="消息下方翻译按钮" subLabel="在末尾显示小号灰色 文ᴬ，点击翻译，再点还原。更新后请退出并重新进入频道。"
                 value={settings.message_buttons} onValueChange={(value) => { settings.message_buttons = value; refreshMessageButtons() }} />
             <FormRow label="自动翻译状态（点击恢复）" subLabel={[autoStatusLabel(), settings.auto_pause_reason, settings.auto_last_error].filter(Boolean).join("\n")}

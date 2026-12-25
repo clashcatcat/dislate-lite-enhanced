@@ -66,6 +66,66 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+test("Bilibili model selection reaches the API and separates translation caches", async () => {
+    const r = await runtime({ initialSettings: { translator: 8 } })
+    r.fetch(async (_, options) => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.parse(options.body).model } }] }) }))
+    assert.equal(r.api.resolveBilibiliModel(r.settings.bili_model), "Index-Translate-35B-A3B")
+    for (const model of r.api.BILIBILI_MODELS) {
+        r.settings.bili_model = model.id
+        r.advance(2000)
+        assert.equal(await r.api.translateText("Hello"), model.id)
+        assert.equal(r.calls.at(-1).body.model, model.id)
+    }
+    assert.equal(r.calls.length, 3)
+    r.settings.bili_model = "Index-Translate-2B"
+    assert.equal(await r.api.translateText("Hello"), "Index-Translate-2B")
+    assert.equal(r.calls.length, 3, "Reuse the selected model's cache, not another model's translation")
+    r.settings.bili_model = "invalid-model"
+    r.advance(2000)
+    assert.equal(await r.api.translateText("Another text"), "Index-Translate-35B-A3B")
+})
+
+test("Bilibili probes use real uncached translation requests without changing selection", async () => {
+    const r = await runtime({ initialSettings: { translator: 8, bili_model: "Index-Translate-9B" } })
+    r.fetch(async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: "你好，测试成功。" }, finish_reason: "stop" }] }) }))
+    for (let i = 0; i < 2; i++) {
+        r.advance(2000)
+        const result = await r.api.probeBilibili("Index-Translate-2B", r.api.fetchJson)
+        assert.equal(result.ok, true)
+        assert.ok(result.elapsedMs >= 0)
+        assert.ok(result.checkedAt > 0)
+    }
+    assert.equal(r.calls.length, 2, "Tests must not return cached success")
+    assert.equal(r.settings.bili_model, "Index-Translate-9B")
+    assert.equal(r.calls[0].body.model, "Index-Translate-2B")
+    assert.match(r.calls[0].body.messages[0].content, /translation availability test/)
+    r.advance(2000)
+    r.fetch(async () => ({ ok: false, status: 504 }))
+    const failed = await r.api.probeBilibili("Index-Translate-35B-A3B", r.api.fetchJson)
+    assert.equal(failed.ok, false)
+    assert.match(failed.detail, /HTTP 504/)
+    const timed = await runtime({ requestTimeout: 25 })
+    timed.fetch(() => new Promise(() => {}))
+    const timeout = await timed.api.probeBilibili("Index-Translate-9B", timed.api.fetchJson)
+    assert.equal(timeout.ok, false)
+    assert.match(timeout.detail, /超时/)
+    assert.equal(timed.calls[0].options.signal.aborted, true)
+})
+
+test("switching Bilibili models discards an old model's in-flight message result", async () => {
+    const r = await runtime({ initialSettings: { translator: 8, bili_model: "Index-Translate-35B-A3B" } })
+    let finish
+    r.fetch(() => new Promise(resolve => { finish = resolve }))
+    const message = r.add("switch-model")
+    const pending = r.api.translateMessage(message)
+    await wait(0)
+    r.settings.bili_model = "Index-Translate-2B"
+    finish({ ok: true, json: async () => ({ choices: [{ message: { content: "旧模型结果" } }] }) })
+    assert.equal(await pending, "skipped")
+    assert.equal(r.messages.get("channel:switch-model").content, "Hello")
+    assert.equal(r.updates.length, 0)
+})
+
 test("manual restore is not immediately undone by automatic translation", async () => {
     const r = await runtime({ initialSettings: { auto_enabled: true, auto_mode: "visible", immersive_enabled: true } })
     const message = r.add("m")

@@ -66,7 +66,7 @@ export async function translateWithProvider(text: string, target: string, config
             result = await translateGoogleWeb(text, target, fetchJson, onSource)
             break
         case 8:
-            result = await translateBilibili(text, target, fetchJson, config.bili_parallel)
+            result = await translateBilibili(text, target, fetchJson, config.bili_parallel, config.bili_model)
             break
         default: throw Error("Unknown translation provider")
     }

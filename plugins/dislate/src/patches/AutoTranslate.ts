@@ -23,9 +23,9 @@ export default function patchAutoTranslate() {
     const skipped = new Map<string, string>()
     const channel = () => SelectedChannelStore?.getChannelId?.()
     const keyOf = (message: any) => `${message.channel_id}:${message.id}`
-    const stamp = (message: any) => JSON.stringify([message.content, settings.translator, settings.target_lang, settings.mymemory_source])
+    const stamp = (message: any) => JSON.stringify([message.content, settings.translator, settings.target_lang, settings.mymemory_source, settings.bili_model])
     const configSignature = () => JSON.stringify([settings.auto_enabled, settings.auto_mode, settings.translator,
-        settings.target_lang, settings.mymemory_source, settings.bili_parallel, settings.azure_key, settings.azure_region,
+        settings.target_lang, settings.mymemory_source, settings.bili_parallel, settings.bili_model, settings.azure_key, settings.azure_region,
         settings.libre_url, settings.libre_key, settings.ai_url, settings.ai_key, settings.ai_model, settings.auto_resume_nonce])
     function syncConfig() {
         const current = configSignature()

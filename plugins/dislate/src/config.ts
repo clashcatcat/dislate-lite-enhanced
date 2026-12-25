@@ -13,6 +13,7 @@ export interface Settings {
     ai_model?: string
     mymemory_source?: string
     bili_parallel?: boolean
+    bili_model?: string
     message_buttons?: boolean
     auto_mode?: "visible" | "new"
     auto_status?: string

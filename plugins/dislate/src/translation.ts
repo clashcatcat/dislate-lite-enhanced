@@ -26,12 +26,16 @@ export async function translateMessage(message: any, allowed: () => boolean | Pr
     manuallyRestored.delete(key)
     const version = generation
     const target = settings.target_lang
+    const provider = settings.translator
+    const model = settings.bili_model
     pending.add(key)
     try {
         if (!await allowed() || version !== generation) return "skipped"
         const { text, source } = await translateTextResult(original, target)
         await beforeDisplay()
-        if (!await allowed() || version !== generation || MessageStore.getMessage(message.channel_id, message.id)?.content !== original) return "skipped"
+        if (!await allowed() || version !== generation || settings.translator !== provider || settings.target_lang !== target
+            || (provider === 8 && settings.bili_model !== model)
+            || MessageStore.getMessage(message.channel_id, message.id)?.content !== original) return "skipped"
         if (text.trim() === original.trim()) return "unchanged"
         const rendered = formatTranslation(original, text, source, target, settings.immersive_enabled)
         cache.set(key, { original, rendered })
