@@ -86,6 +86,15 @@ for (let plug of await readdir("./plugins")) {
             exports: "named",
         });
         await bundle.close();
+
+        // Keep bundled dependency notices with the installed script as well as the source.
+        try {
+            const notices = await readFile(`./plugins/${plug}/THIRD_PARTY_NOTICES.md`, "utf8");
+            const code = await readFile(outPath, "utf8");
+            // Keep this on one line: Vendetta adapters may evaluate `return ${code}`.
+            await writeFile(outPath, `/*! ${notices.replace(/\*\//g, "* /").replace(/\s+/g, " ")} */${code}`);
+            await writeFile(`./dist/${plug}/THIRD_PARTY_NOTICES.md`, notices);
+        } catch (error) { if (error.code !== "ENOENT") throw error; }
     
         const toHash = await readFile(outPath);
         manifest.hash = createHash("sha256").update(toHash).digest("hex");

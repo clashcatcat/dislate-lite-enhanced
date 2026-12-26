@@ -55,7 +55,7 @@ export default function patchMessageButton() {
         busy.add(key); redraw(channelId, id)
         try {
             const outcome = await translateMessage(message, () => running && channel() === channelId)
-            if (running && outcome === "unchanged") showToast("译文与原文相同")
+            if (running && outcome === "unchanged") showToast("无需翻译，已保留原文")
         } catch (error) {
             if (running) showToast(error instanceof Error ? error.message : "翻译失败，请稍后再试")
         } finally {

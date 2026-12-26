@@ -27,7 +27,7 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
         unsubscribe: (name, fn) => { if (listeners.get(name) === fn) listeners.delete(name) }
     }
     const bundle = await build({ stdin: {
-        contents: 'export * from "./src/api/providers"; export * from "./src/api"; export * from "./src/api/Bilibili"; export * from "./src/translation"; export { default as auto } from "./src/patches/AutoTranslate";',
+        contents: 'export * from "./src/api/providers"; export * from "./src/api"; export * from "./src/api/Bilibili"; export * from "./src/language"; export * from "./src/translation"; export { default as auto } from "./src/patches/AutoTranslate";',
         resolveDir: path.resolve("plugins/dislate")
     }, bundle: true, write: false, platform: "node", format: "cjs", plugins: [{ name: "vendetta-mocks", setup(builder) {
         builder.onResolve({ filter: /^@vendetta/ }, args => ({ path: args.path, namespace: "mock" }))
@@ -65,6 +65,76 @@ async function runtime({ requestTimeout = 20000, initialSettings = {} } = {}) {
         fetch: fn => { fetchImpl = fn }, select: channel => { selected = channel }, advance: ms => { clockOffset += ms }, native: fn => { nativeImpl = fn }, tick }
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+test("same-language text is preserved without requesting any translation provider", async () => {
+    const r = await runtime()
+    const samples = [
+        ["这是中文，不需要重复翻译。", "zh-CN"],
+        ["這是中文，不需要重複翻譯。", "zh-TW"],
+        ["你好 <@123> <:hello:123> `English code` https://example.com/english", "zh-Hans"],
+        ["こんにちは、今日はいい天気ですね。", "ja"],
+        ["안녕하세요 오늘 날씨가 정말 좋네요", "ko"],
+        ["This is already English and does not need to be translated.", "en-GB"],
+        ["Bonjour, comment allez-vous aujourd’hui ?", "fr"]
+    ]
+    r.fetch(() => { throw Error("Same-language content must not reach the network") })
+    for (const provider of [0, 2, 3, 4, 5, 7, 8]) {
+        r.settings.translator = provider
+        for (const [text, target] of samples) assert.equal(await r.api.translateText(text, target), text)
+    }
+    assert.equal(r.calls.length, 0)
+    assert.equal(r.api.sameLanguage("zh-Hant", "zh-CN"), true)
+    assert.equal(r.api.sameLanguage("auto", "auto"), false)
+})
+
+test("foreign, uncertain and mixed-script text still reaches the selected provider", async () => {
+    const r = await runtime({ initialSettings: { translator: 8, target_lang: "zh-CN" } })
+    r.fetch(async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: "实际译文" } }] }) }))
+    const samples = [
+        ["Hello", "zh-CN"], ["这是一条中文消息 hello world", "zh-CN"],
+        ["你好 Hello, how are you doing today?", "zh-CN"],
+        ["我用 Discord，API 返回 429。", "zh-CN"],
+        ["今日は日本語の文章を読みます。", "zh-CN"],
+        ["Привет, как у тебя дела?", "zh-CN"],
+        ["这是需要翻译成英文的中文消息。", "en"], ["ciao", "en"]
+    ]
+    for (const [text, target] of samples) {
+        r.advance(2000)
+        assert.equal(await r.api.translateText(text, target), "实际译文")
+    }
+    assert.equal(r.calls.length, samples.length)
+})
+
+test("service-detected matching languages preserve short originals without suppressing mixed text", async () => {
+    const r = await runtime({ initialSettings: { translator: 7, target_lang: "en" } })
+    r.fetch(async () => ({ ok: true, json: async () => [["Hi!", "en"]] }))
+    assert.equal(await r.api.translateText("Hello"), "Hello", "Do not replace same-language text with a paraphrase")
+    assert.equal(r.calls.length, 1, "An uncertain short word can require service detection")
+    r.settings.translator = 2
+    r.fetch(async () => ({ ok: true, json: async () => [{ detectedLanguage: { language: "zh-Hans" }, translations: [{ text: "你好，今天过得如何？" }] }] }))
+    assert.equal(await r.api.translateText("你好 Hello, how are you doing today?", "zh-CN"), "你好，今天过得如何？")
+})
+
+test("manual and viewport translation skip Chinese originals while foreign messages continue", async () => {
+    const r = await runtime({ initialSettings: { translator: 8, auto_enabled: true, auto_mode: "visible", immersive_enabled: true } })
+    r.fetch(async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: "这是外语的译文" } }] }) }))
+    const chinese = r.add("100", { content: "这是中文，不用再翻译一遍。" })
+    r.add("101", { content: "This message should be translated into Chinese." })
+    assert.equal(await r.api.translateMessage(chinese), "unchanged")
+    assert.equal(r.calls.length, 0)
+    assert.equal(r.updates.length, 0)
+    r.native(async () => ({ supported: true, ids: ["100", "101"], scrolling: false }))
+    const stop = r.api.auto()
+    try {
+        await wait(350)
+        assert.equal(r.calls.length, 1)
+        assert.equal(r.messages.get("channel:100").content, chinese.content)
+        assert.match(r.messages.get("channel:101").content, /这是外语的译文/)
+        assert.equal(r.updates.length, 1)
+        await r.tick(1600)
+        assert.equal(r.calls.length, 1, "Skipped same-language messages do not repeat requests on viewport polling")
+    } finally { stop(); r.api.stopBilibili(); r.api.clearTranslations() }
+})
 
 test("Bilibili model selection reaches the API and separates translation caches", async () => {
     const r = await runtime({ initialSettings: { translator: 8 } })
